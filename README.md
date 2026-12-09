@@ -35,7 +35,7 @@ tools/dtmod.py restore         # put the shipped pack back
 - A mod replaces whole files. Enabled mods apply in name order; two enabled
   mods touching the same file is an error.
 - Disable a mod by renaming its folder to start with `_`
-  (e.g. `mods/_example-magenta-sky`).
+  (e.g. `mods/smoothbrains` -> `mods/_smoothbrains`).
 - Files a mod doesn't touch are copied byte-for-byte from the shipped pack, so a
   build with no mods is identical to the shipped `data.pack`.
 - `install` and `restore` refuse to run while the game is running, or when the
