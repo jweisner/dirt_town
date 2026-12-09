@@ -1,0 +1,14 @@
+# Game files: large, and not ours to redistribute. Recreate from the Steam
+# install (see README.md).
+/data.pack
+/extracted/
+/base-*/
+/dirt town.zip
+
+# Build output
+/build/
+
+# Scratch
+/trace/
+__pycache__/
+*.pyc
