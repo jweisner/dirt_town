@@ -18,6 +18,9 @@ Commands:
   install            build, then copy it into the game folder
   restore            put the shipped pack back in the game folder
   rebase             after a Steam update: adopt the new pack as the base
+  export MOD         package a mod for other players: a .dtpatch (only the
+                     changed settings, no game files) plus the Windows
+                     installer, zipped into dist/MOD.zip
 
 The game folder defaults to the Steam library path; override with
 DIRTTOWN_GAME_DIR.
@@ -26,6 +29,7 @@ import argparse, difflib, hashlib, json, os, shutil, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dtpack  # noqa: E402
+import dtpatch  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.path.join(ROOT, "data.pack")
@@ -38,6 +42,17 @@ GAME = os.environ.get("DIRTTOWN_GAME_DIR",
                       os.path.expanduser("~/.local/share/Steam/steamapps/common/Dirt Town"))
 INSTALLED = os.path.join(GAME, "data.pack")
 BACKUP = os.path.join(GAME, "data.pack.orig")
+MODINFO = os.path.join(GAME, "data.pack.modinfo")
+INSTALLER = os.path.join(ROOT, "installer", "DirtTownModInstaller")
+DIST = os.path.join(ROOT, "dist")
+
+
+def write_modinfo(orig_sha, installed_sha, mods):
+    """Shared record with the Windows installer: what data.pack.orig and data.pack are."""
+    with open(MODINFO, "w") as f:
+        f.write("# Written by the Dirt Town mod tools. data.pack.orig is the game's own data.pack.\n"
+                f"orig_sha256 = {orig_sha}\ninstalled_sha256 = {installed_sha}\nmods = {mods}\n"
+                f"by = dtmod.py\nwhen = {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 
 
 def sha256(path):
@@ -286,6 +301,7 @@ def cmd_install(args):
     copy_into_game(BUILT)
     if sha256(INSTALLED) != m["sha256"]:
         sys.exit("installed pack does not match the build; restore with `dtmod.py restore`")
+    write_modinfo(m["base_sha256"], m["sha256"], ", ".join(m["mods"]))
     print(f"installed into {GAME}")
 
 
@@ -294,6 +310,7 @@ def cmd_restore(args):
     copy_into_game(BASE)
     if sha256(INSTALLED) != base_h:
         sys.exit("restore did not verify; copy data.pack.orig back by hand")
+    write_modinfo(base_h, base_h, "")
     print("restored the shipped pack")
 
 
@@ -342,6 +359,95 @@ def cmd_rebase(args):
         print("no file that a mod replaces was changed by the update")
 
 
+def cmd_export(args):
+    require_base()
+    mod = args.mod
+    top = os.path.join(MODS, mod)
+    if not os.path.isdir(top):
+        sys.exit(f"no mod folder {top}")
+    files, copies, notes = {}, [], []
+    for rel in mod_files(mod):
+        src, base = os.path.join(top, rel), os.path.join(EXTRACTED, rel)
+        if rel.endswith(".toml") and os.path.exists(base):
+            a = open(base, encoding="utf-8").read()
+            b = open(src, encoding="utf-8").read()
+            try:
+                ops = dtpatch.diff_to_ops(a, b, rel)
+            except dtpatch.PatchError as e:
+                sys.exit(f"cannot express {rel} as a patch: {e}")
+            if dtpatch.apply_ops(a, ops, warn=lambda m: None) != b:
+                sys.exit(f"{rel}: the patch does not reproduce the mod exactly; not exporting")
+            if ops:
+                files[rel] = ops
+        else:
+            files[rel] = [{"op": "replace"}]
+            copies.append(rel)
+            if os.path.exists(base):
+                notes.append(f"{rel} replaces a game file whole: the download will include it")
+    if not files:
+        sys.exit(f"mods/{mod} changes nothing")
+    text = dtpatch.write({"name": mod, "description": args.description}, files)
+    # round trip: parse what we wrote and check it rebuilds every file
+    _, parsed = dtpatch.parse(text)
+    for rel, ops in parsed.items():
+        if ops and ops[0]["op"] != "replace":
+            a = open(os.path.join(EXTRACTED, rel), encoding="utf-8").read()
+            if dtpatch.apply_ops(a, ops, warn=lambda m: None) != open(os.path.join(top, rel), encoding="utf-8").read():
+                sys.exit(f"{rel}: written patch does not round-trip; not exporting")
+    out = os.path.join(args.out or DIST, mod)
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    os.makedirs(out)
+    with open(os.path.join(out, f"{mod}.dtpatch"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    for rel in copies:
+        dst = os.path.join(out, f"{mod}-files", rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(os.path.join(top, rel), dst)
+    exe = build_installer()
+    shutil.copy2(exe, os.path.join(out, "DirtTownModInstaller.exe"))
+    with open(os.path.join(out, "README.txt"), "w", encoding="utf-8", newline="\r\n") as f:
+        f.write(INSTALL_README.format(mod=mod, desc=args.description or ""))
+    zpath = shutil.make_archive(os.path.join(args.out or DIST, mod), "zip", out)
+    print(text)
+    for n in notes:
+        print(f"note: {n}")
+    print(f"packaged {zpath}")
+
+
+INSTALL_README = """{mod}: a Dirt Town mod
+{desc}
+
+Install
+  1. Close Dirt Town.
+  2. Unzip this folder anywhere.
+  3. Double-click DirtTownModInstaller.exe and choose 1.
+     It finds Dirt Town through Steam, keeps a copy of the original
+     data.pack as data.pack.orig, and changes only the settings this mod
+     lists in {mod}.dtpatch.
+
+Windows may warn that the program is from an unknown publisher: choose
+"More info", then "Run anyway".
+
+Remove
+  Run DirtTownModInstaller.exe again and choose 2. Or, in Steam:
+  Dirt Town > Properties > Installed Files > Verify integrity of game files.
+
+After a Dirt Town update
+  Steam replaces data.pack, which removes the mod. Run the installer again.
+"""
+
+
+def build_installer():
+    import subprocess
+    exe = os.path.join(INSTALLER, "bin", "Release", "net48", "DirtTownModInstaller.exe")
+    r = subprocess.run(["dotnet", "build", "-c", "Release", "-nologo", "-v", "q"], cwd=INSTALLER,
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(exe):
+        sys.exit("building the installer failed:\n" + r.stdout[-2000:] + r.stderr[-2000:])
+    return exe
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(required=True, metavar="command")
@@ -354,6 +460,9 @@ def main():
     sp.add_parser("install", help="build and install into the game").set_defaults(fn=cmd_install)
     sp.add_parser("restore", help="reinstall the shipped pack").set_defaults(fn=cmd_restore)
     sp.add_parser("rebase", help="adopt a Steam-updated pack as the base").set_defaults(fn=cmd_rebase)
+    a = sp.add_parser("export", help="package a mod as a .dtpatch + Windows installer")
+    a.add_argument("mod"); a.add_argument("-d", "--description", default="")
+    a.add_argument("-o", "--out", help="output folder (default dist/)"); a.set_defaults(fn=cmd_export)
     args = ap.parse_args()
     args.fn(args)
 

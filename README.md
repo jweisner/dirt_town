@@ -10,6 +10,9 @@ Tools for unpacking, modifying and repacking Dirt Town's `data.pack`.
 | `build/` | the last built pack and its `manifest.json` |
 | `tools/dtpack.py` | low-level `list` / `unpack` / `pack`; format notes in its docstring |
 | `tools/dtmod.py` | the mod workflow below |
+| `tools/dtpatch.py` | the `.dtpatch` format for sharing mods |
+| `tools/dtsave.py` | reads ground compaction from a save |
+| `installer/` | the Windows mod installer for players |
 
 ## Setting up a fresh clone
 
@@ -40,6 +43,28 @@ tools/dtmod.py restore         # put the shipped pack back
   build with no mods is identical to the shipped `data.pack`.
 - `install` and `restore` refuse to run while the game is running, or when the
   installed pack is neither the shipped one nor our last build.
+
+## Sharing a mod with other players
+
+```bash
+tools/dtmod.py export smoothbrains -d "One line describing the mod"
+```
+
+This writes `dist/smoothbrains.zip`, which holds no game files:
+
+- `smoothbrains.dtpatch`: only the settings the mod changes (`set [crush] yield = 5.0`)
+  and any table it adds (`append`), worked out by diffing the mod against `extracted/`.
+  Export refuses a change a patch cannot express, and checks the patch rebuilds the
+  mod's files exactly.
+- `DirtTownModInstaller.exe`: a .NET Framework 4.8 console program (ships with Windows
+  10 and 11). It finds Dirt Town through Steam, keeps the player's own `data.pack` as
+  `data.pack.orig`, applies every `.dtpatch` beside it, verifies the result, and can
+  restore the original. Source in `installer/`; `export` builds it with `dotnet`.
+- `README.txt`: install and removal steps for players.
+
+The format is documented in `tools/dtpatch.py`. Both `dtmod.py install` and the installer
+keep `data.pack.modinfo` in the game folder (hashes of the original and installed packs),
+so each knows what the other did.
 
 ## After a Steam update
 

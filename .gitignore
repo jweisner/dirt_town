@@ -13,3 +13,9 @@
 __pycache__/
 *.pyc
 /test-saves/
+
+# Packaged mods for players
+/dist/
+# Installer build output
+/installer/*/bin/
+/installer/*/obj/
