@@ -12,3 +12,4 @@
 /trace/
 __pycache__/
 *.pyc
+/test-saves/

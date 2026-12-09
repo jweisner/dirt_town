@@ -22,7 +22,7 @@ Commands:
 The game folder defaults to the Steam library path; override with
 DIRTTOWN_GAME_DIR.
 """
-import argparse, difflib, hashlib, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, difflib, hashlib, json, os, shutil, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dtpack  # noqa: E402
@@ -89,8 +89,22 @@ def overlay(mods):
 
 
 def game_running():
-    r = subprocess.run(["pgrep", "-f", "[d]irttown\\.exe"], capture_output=True)
-    return r.returncode == 0
+    """True if a process is running dirttown.exe.
+
+    Checks only each process's program (argv[0]), not its whole command
+    line: a shell whose command merely mentions dirttown.exe must not count.
+    """
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                argv0 = f.read().split(b"\0", 1)[0].decode(errors="replace")
+        except OSError:
+            continue
+        if argv0.replace("\\", "/").rsplit("/", 1)[-1].lower() == "dirttown.exe":
+            return True
+    return False
 
 
 def classify(h, base_h, manifest):
