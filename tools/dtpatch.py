@@ -10,6 +10,7 @@ Format (UTF-8 text, one instruction per line, '#' lines are comments):
 
   dtpatch 1
   name: smoothbrains
+  version: 1.0.0
   description: one line shown by the installer
 
   file materials/materials.toml
@@ -58,7 +59,7 @@ def parse(text):
         raw = lines[i]; line = raw.strip(); i += 1
         if not line or line.startswith("#"):
             continue
-        if cur is None and re.match(r"^(name|description):", line):
+        if cur is None and re.match(r"^(name|version|description):", line):
             k, v = line.split(":", 1); meta[k] = v.strip(); continue
         word, _, rest = line.partition(" ")
         if word == "file":
@@ -224,6 +225,8 @@ def diff_to_ops(base, mod, path):
 
 def write(meta, files):
     out = ["dtpatch 1", f"name: {meta['name']}"]
+    if meta.get("version"):
+        out.append(f"version: {meta['version']}")
     if meta.get("description"):
         out.append(f"description: {meta['description']}")
     for path, ops in files.items():

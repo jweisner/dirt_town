@@ -19,3 +19,9 @@ __pycache__/
 # Installer build output
 /installer/*/bin/
 /installer/*/obj/
+
+# A mod is its .dtpatch (+ its own assets in <name>-files/). Anything else in a
+# mod folder is a working copy of a game file made by `dtmod.py new`: never commit it.
+/mods/*/*
+!/mods/*/*.dtpatch
+!/mods/*/*-files/

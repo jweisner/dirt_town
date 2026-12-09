@@ -1,84 +1,102 @@
 # Dirt Town modding
 
-Tools for unpacking, modifying and repacking Dirt Town's `data.pack`.
+Mods for [Dirt Town](https://store.steampowered.com/app/5275590/), and the tools to make them.
+Not affiliated with the game's developers. This repository contains no game files: mods are
+stored as patches (`.dtpatch`) that edit your own copy of the game.
+
+## Installing a mod (Windows)
+
+1. Download the mod's zip from [Releases](../../releases).
+2. Close Dirt Town and unzip the download anywhere.
+3. Run `DirtTownModInstaller.exe` and choose **1**. Windows may say the program is from an
+   unknown publisher: choose **More info**, then **Run anyway**.
+
+The installer finds Dirt Town through Steam, keeps your original `data.pack` as
+`data.pack.orig`, and changes only what the mod's `.dtpatch` lists (it is plain text; open it
+to see). To remove the mod, run it again and choose **2**, or use Steam's *Verify integrity of
+game files*. A game update removes mods too; run the installer again afterwards.
+
+## Mods
+
+| Mod | What it does |
+|---|---|
+| `smoothbrains` | Faster vibrated compaction on fast passes, a wheeled crusher with 5x yield at double speed, and a hooklift, tipper and track feeder in the shop |
+
+---
+
+## Making mods (Linux)
 
 | Path | What |
 |---|---|
-| `data.pack` | copy of the shipped pack; the base every build starts from |
-| `extracted/` | the base pack unpacked, for reference; don't edit it |
-| `mods/<name>/` | a mod: replacement or new files at their pack paths |
-| `build/` | the last built pack and its `manifest.json` |
-| `tools/dtpack.py` | low-level `list` / `unpack` / `pack`; format notes in its docstring |
-| `tools/dtmod.py` | the mod workflow below |
-| `tools/dtpatch.py` | the `.dtpatch` format for sharing mods |
+| `data.pack` | your copy of the shipped pack; the base every build starts from (not in git) |
+| `extracted/` | the base pack unpacked, for reference (not in git) |
+| `mods/<name>/<name>.dtpatch` | a mod: edits to the shipped files |
+| `mods/<name>/<name>-files/` | a mod's own assets, for `replace` lines |
+| `build/`, `dist/` | build output and packaged mods (not in git) |
+| `tools/dtpack.py` | low-level `list` / `unpack` / `pack`; pack format in its docstring |
+| `tools/dtpatch.py` | the `.dtpatch` format (spec in its docstring) |
+| `tools/dtmod.py` | the workflow below |
 | `tools/dtsave.py` | reads ground compaction from a save |
-| `installer/` | the Windows mod installer for players |
+| `installer/` | the Windows installer (C#, .NET Framework 4.8) |
 
-## Setting up a fresh clone
+### Setting up
 
-Only the tools, this README and `mods/` are in git. The game data is not, so
-copy it from the Steam install and unpack it:
+You need the game. Copy its pack and unpack it:
 
 ```bash
 cp -p ~/.local/share/Steam/steamapps/common/Dirt\ Town/data.pack .
 tools/dtpack.py unpack data.pack extracted
 ```
 
-## Workflow
+The game folder defaults to `~/.local/share/Steam/steamapps/common/Dirt Town`; set
+`DIRTTOWN_GAME_DIR` to override. Packaging needs the .NET SDK (`dotnet`); releasing needs `gh`.
+
+### Workflow
 
 ```bash
-tools/dtmod.py new my-mod look.toml machines/foo.toml   # copy base files into mods/my-mod/
-$EDITOR mods/my-mod/look.toml
-tools/dtmod.py diff            # what the enabled mods change
-tools/dtmod.py install         # build, verify, copy into the game folder
-tools/dtmod.py status          # what is installed
-tools/dtmod.py restore         # put the shipped pack back
+tools/dtmod.py new my-mod machines/compactor.toml   # creates mods/my-mod/my-mod.dtpatch and a
+                                                    # working copy of the file, mod applied
+$EDITOR mods/my-mod/machines/compactor.toml
+tools/dtmod.py convert my-mod   # turns your edits into patch lines; deletes the working copy
+tools/dtmod.py diff my-mod      # what the mod changes in the shipped files
+tools/dtmod.py install          # build, verify, copy into the game folder
+tools/dtmod.py status           # what is installed
+tools/dtmod.py restore          # put the shipped pack back
 ```
 
-- A mod replaces whole files. Enabled mods apply in name order; two enabled
-  mods touching the same file is an error.
-- Disable a mod by renaming its folder to start with `_`
-  (e.g. `mods/smoothbrains` -> `mods/_smoothbrains`).
-- Files a mod doesn't touch are copied byte-for-byte from the shipped pack, so a
-  build with no mods is identical to the shipped `data.pack`.
-- `install` and `restore` refuse to run while the game is running, or when the
-  installed pack is neither the shipped one nor our last build.
+- You can also edit the `.dtpatch` by hand: `set [crush] yield = 5.0`, or an `append` block for
+  new tables. See `tools/dtpatch.py`.
+- `convert` only accepts edits a patch can express (changed values, added keys, tables added
+  at the end). Working copies are gitignored, so game files never get committed.
+- Enabled mods apply in name order, each on top of the last. Disable one by renaming its
+  folder to start with `_`.
+- Files no mod touches are copied byte-for-byte from the shipped pack, so a build with no mods
+  is identical to the shipped `data.pack`.
+- `install` and `restore` refuse while the game runs, or when the installed pack is neither the
+  shipped one nor the last build. Both keep `data.pack.modinfo` in the game folder, the same
+  record the Windows installer uses.
 
-## Sharing a mod with other players
+### Releasing
 
 ```bash
-tools/dtmod.py export smoothbrains -d "One line describing the mod"
+tools/dtmod.py release smoothbrains 1.1.0 --dry-run   # package + print the release notes only
+tools/dtmod.py release smoothbrains 1.1.0
 ```
 
-This writes `dist/smoothbrains.zip`, which holds no game files:
+`release` requires a clean `main` that is up to date with `origin`. It sets `version:` in the
+patch, commits, tags `smoothbrains-v1.1.0`, pushes, builds `dist/smoothbrains-1.1.0.zip`
+(patch, installer, README.txt), creates the GitHub release with notes generated from the patch,
+then downloads the asset back and checks it matches. `tools/dtmod.py package MOD` builds the zip
+without releasing.
 
-- `smoothbrains.dtpatch`: only the settings the mod changes (`set [crush] yield = 5.0`)
-  and any table it adds (`append`), worked out by diffing the mod against `extracted/`.
-  Export refuses a change a patch cannot express, and checks the patch rebuilds the
-  mod's files exactly.
-- `DirtTownModInstaller.exe`: a .NET Framework 4.8 console program (ships with Windows
-  10 and 11). It finds Dirt Town through Steam, keeps the player's own `data.pack` as
-  `data.pack.orig`, applies every `.dtpatch` beside it, verifies the result, and can
-  restore the original. Source in `installer/`; `export` builds it with `dotnet`.
-- `README.txt`: install and removal steps for players.
+### After a Steam update
 
-The format is documented in `tools/dtpatch.py`. Both `dtmod.py install` and the installer
-keep `data.pack.modinfo` in the game folder (hashes of the original and installed packs),
-so each knows what the other did.
-
-## After a Steam update
-
-Steam replaces `data.pack` with the new version (or run "Verify integrity of
-game files"). Then:
+Steam replaces `data.pack` with the new version (or run *Verify integrity of game files*). Then:
 
 ```bash
-tools/dtmod.py rebase    # adopt the new pack as base, re-unpack extracted/
+tools/dtmod.py rebase    # adopt the new pack as base, re-unpack extracted/, re-check every mod
 tools/dtmod.py install   # re-apply your mods
 ```
 
-`rebase` keeps the previous base in `base-<timestamp>/` and lists any file a mod
-replaces that the update also changed, with the `diff` command to merge it.
-
-The game folder defaults to
-`~/.local/share/Steam/steamapps/common/Dirt Town`; set `DIRTTOWN_GAME_DIR` to
-override.
+`rebase` keeps the previous base in `base-<timestamp>/` and reports any mod that no longer
+applies, or whose expected shipped values changed.

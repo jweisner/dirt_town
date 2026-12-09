@@ -187,7 +187,7 @@ namespace DirtTownModInstaller
 
     class Patch
     {
-        public string Name, Description, Path;
+        public string Name, Version, Description, Path;
         public List<(string file, List<Op> ops)> Files = new List<(string, List<Op>)>();
 
         static readonly Regex Header = new Regex(@"^\[\[?[^\[\]\s]+\]\]?\s*(#.*)?$");
@@ -214,6 +214,7 @@ namespace DirtTownModInstaller
                 if (line.Length == 0 || line.StartsWith("#")) continue;
                 if (cur == null && line.StartsWith("name:")) { p.Name = line.Substring(5).Trim(); continue; }
                 if (cur == null && line.StartsWith("description:")) { p.Description = line.Substring(12).Trim(); continue; }
+                if (cur == null && line.StartsWith("version:")) { p.Version = line.Substring(8).Trim(); continue; }
                 int sp = line.IndexOf(' ');
                 string word = sp < 0 ? line : line.Substring(0, sp), rest = sp < 0 ? "" : line.Substring(sp + 1);
                 if (word == "file") { curFile = rest.Trim(); cur = new List<Op>(); p.Files.Add((curFile, cur)); continue; }
@@ -346,7 +347,7 @@ namespace DirtTownModInstaller
                 Console.WriteLine($"Dirt Town: {game}");
                 var patches = FindPatches();
                 Console.WriteLine(patches.Count == 0 ? "Mods: none found next to this program" :
-                    "Mods:\n" + string.Join("\n", patches.Select(p => $"  {p.Name}" + (p.Description != null ? $": {p.Description}" : ""))));
+                    "Mods:\n" + string.Join("\n", patches.Select(p => $"  {p.Name}" + (p.Version != null ? $" {p.Version}" : "") + (p.Description != null ? $": {p.Description}" : ""))));
                 Console.WriteLine();
                 if (action == null) action = Menu(patches.Count > 0);
                 if (action == "install") Install(game, patches);
@@ -556,7 +557,7 @@ namespace DirtTownModInstaller
             File.Copy(tmp, pack, true);
             File.Delete(tmp);
             string newSha = Sha256(pack);
-            WriteState(game, origSha, newSha, string.Join(", ", patches.Select(p => p.Name)));
+            WriteState(game, origSha, newSha, string.Join(", ", patches.Select(p => p.Version != null ? $"{p.Name} {p.Version}" : p.Name)));
             Console.WriteLine($"\nDone: {patches.Count} mod(s) installed. Start Dirt Town as usual.");
             Console.WriteLine("To remove them, run this again and choose 2, or verify the game files in Steam.");
         }
