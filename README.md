@@ -7,13 +7,13 @@ stored as patches (`.dtpatch`) that edit your own copy of the game.
 ## Installing a mod (Windows)
 
 1. Download the mod's zip from [Releases](../../releases).
-2. Close Dirt Town and unzip the download anywhere.
-3. Run `DirtTownModInstaller.exe` and choose **1**. Windows may say the program is from an
+2. Close Dirt Town, open the zip and run `DirtTownModInstaller.exe` (no need to unzip it; the
+   mod is built into the installer), then choose **1**. Windows may say the program is from an
    unknown publisher: choose **More info**, then **Run anyway**.
 
 The installer finds Dirt Town through Steam, keeps your original `data.pack` as
-`data.pack.orig`, and changes only what the mod's `.dtpatch` lists (it is plain text; open it
-to see). Before installing, it downloads the mod's latest release from GitHub if
+`data.pack.orig`, and changes only what the mod's `.dtpatch` lists (it is in the zip as plain text, and the
+installer shows each change as it makes it). Before installing, it downloads the mod's latest release from GitHub if
 there is a newer one, and checks that your game version (Steam build) is the one the mod was
 made for. If it isn't, it asks whether you are sure before going ahead. To remove the mod, run it again and choose **2**, or use Steam's *Verify integrity of
 game files*. A game update removes mods too; run the installer again afterwards.

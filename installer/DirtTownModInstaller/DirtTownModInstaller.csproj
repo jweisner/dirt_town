@@ -8,7 +8,7 @@
     <AssemblyName>DirtTownModInstaller</AssemblyName>
     <RootNamespace>DirtTownModInstaller</RootNamespace>
     <Product>Dirt Town Mod Installer</Product>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
@@ -16,5 +16,9 @@
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Runtime.Serialization" />
+  </ItemGroup>
+  <!-- dtmod.py package passes -p:ModBundle=<zip of NAME.dtpatch + NAME-files/> to build the mod in. -->
+  <ItemGroup Condition="'$(ModBundle)' != ''">
+    <EmbeddedResource Include="$(ModBundle)" LogicalName="mod.zip" />
   </ItemGroup>
 </Project>

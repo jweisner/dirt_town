@@ -6,8 +6,13 @@
 // (the same record tools/dtmod.py keeps). Every install starts again from
 // data.pack.orig, so installing twice never stacks.
 //
+// The mod comes built into the exe (dtmod.py package embeds a zip of the patch
+// and its files as the resource "mod.zip"), so the exe works on its own, even
+// run straight from the download zip. .dtpatch files beside the exe, or in a
+// mods/ folder beside it, are used instead when present.
+//
 // Before installing it downloads the latest release of each mod from GitHub
-// (when that is newer than the copy beside it), and checks that the game's
+// (when that is newer than the copy it has) into a temporary folder, and checks that the game's
 // Steam build matches the one the mod was made for (the patch's 'game:' line);
 // if not, the player has to confirm.
 //
@@ -367,18 +372,18 @@ namespace DirtTownModInstaller
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var c = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-            c.DefaultRequestHeaders.UserAgent.ParseAdd("DirtTownModInstaller/1.1");
+            c.DefaultRequestHeaders.UserAgent.ParseAdd("DirtTownModInstaller/1.2");
             return c;
         }
 
         static System.Version ParseVersion(string s) =>
             System.Version.TryParse(s, out var v) && s.Count(ch => ch == '.') == 2 ? v : null;
 
-        // Replaces each patch beside the program with its newest release when that is newer.
-        // Returns true when anything was downloaded. Never throws: a failure keeps the local copy.
-        public static bool Update(List<Patch> patches)
+        // Swaps each patch for its newest GitHub release when that is newer, unpacked into a
+        // temporary folder. Never throws: on any failure the patch it has is kept.
+        public static List<Patch> Update(List<Patch> patches)
         {
-            if (patches.Count == 0) return false;
+            if (patches.Count == 0) return patches;
             Console.WriteLine("Checking GitHub for newer versions of the mods...");
             GhRelease[] releases;
             try
@@ -393,17 +398,17 @@ namespace DirtTownModInstaller
             }
             catch (Exception e)
             {
-                Console.WriteLine($"  could not check ({Inner(e)}); using the mods in this folder.\n");
-                return false;
+                Console.WriteLine($"  could not check ({Inner(e)}); using the version this installer has.\n");
+                return patches;
             }
-            bool any = false;
+            var result = new List<Patch>();
             foreach (var p in patches)
             {
-                try { any |= UpdateOne(p, releases); }
-                catch (Exception e) { Console.WriteLine($"  {p.Name}: download failed ({Inner(e)}); using the copy in this folder"); }
+                try { result.Add(UpdateOne(p, releases) ?? p); }
+                catch (Exception e) { Console.WriteLine($"  {p.Name}: download failed ({Inner(e)}); using {p.Version ?? "the version this installer has"}"); result.Add(p); }
             }
             Console.WriteLine();
-            return any;
+            return result;
         }
 
         static string Inner(Exception e)
@@ -412,7 +417,7 @@ namespace DirtTownModInstaller
             return e.Message;
         }
 
-        static bool UpdateOne(Patch p, GhRelease[] releases)
+        static Patch UpdateOne(Patch p, GhRelease[] releases)
         {
             string prefix = p.Name + "-v";
             var best = releases
@@ -421,59 +426,80 @@ namespace DirtTownModInstaller
                 .Where(x => ParseVersion(x.ver) != null)
                 .OrderByDescending(x => ParseVersion(x.ver))
                 .FirstOrDefault();
-            if (best.r == null) { Console.WriteLine($"  {p.Name}: no releases found; using the copy in this folder"); return false; }
+            if (best.r == null) { Console.WriteLine($"  {p.Name}: no releases found; using {p.Version ?? "the version this installer has"}"); return null; }
             var local = p.Version == null ? null : ParseVersion(p.Version);
             if (local != null && local >= ParseVersion(best.ver))
             {
                 Console.WriteLine($"  {p.Name} {p.Version} is the latest");
-                return false;
+                return null;
             }
             string zipName = $"{p.Name}-{best.ver}.zip";
             var asset = (best.r.Assets ?? new GhAsset[0]).FirstOrDefault(a => a.Name == zipName)
                         ?? throw new Fail($"release {best.r.Tag} has no {zipName}");
-            Console.WriteLine($"  {p.Name}: downloading {best.ver} (this folder has {p.Version ?? "no version"})...");
+            Console.WriteLine($"  {p.Name}: downloading {best.ver} (this installer has {p.Version ?? "no version"})...");
             byte[] zip;
             using (var c = Client()) zip = c.GetByteArrayAsync(asset.Url).GetAwaiter().GetResult();
+            var fresh = Bundle.Unpack(zip, zipName, p.Name);
+            if (fresh.Version != best.ver)
+                throw new Fail($"{zipName} holds {fresh.Name} {fresh.Version}, not {best.ver}");
+            return fresh;
+        }
+    }
 
-            // Unpack only the patch and its own files into a scratch folder, check it, then swap it in.
-            string dir = System.IO.Path.GetDirectoryName(p.Path);
-            string stage = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dtmod-" + Guid.NewGuid().ToString("N"));
+    // A zip holding NAME.dtpatch and optionally NAME-files/ (a release zip or the
+    // embedded mod.zip). Unpacked into a temporary folder removed when the program ends.
+    static class Bundle
+    {
+        static readonly List<string> temps = new List<string>();
+
+        public static Patch Unpack(byte[] zip, string what, string name = null)
+        {
+            string stage = Path.Combine(Path.GetTempPath(), "dtmod-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(stage);
-            try
+            temps.Add(stage);
+            using (var za = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read))
             {
-                string patchEntry = p.Name + ".dtpatch", filesPrefix = p.Name + "-files/";
+                if (name == null)
+                {
+                    var top = za.Entries.Select(e => e.FullName).Where(n => n.EndsWith(".dtpatch") && !n.Contains("/")).ToList();
+                    if (top.Count != 1) throw new Fail($"{what} should hold exactly one .dtpatch");
+                    name = top[0].Substring(0, top[0].Length - ".dtpatch".Length);
+                }
+                string patchEntry = name + ".dtpatch", filesPrefix = name + "-files/";
                 bool gotPatch = false;
-                using (var za = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read))
-                    foreach (var e in za.Entries)
-                    {
-                        string n = e.FullName.Replace('\\', '/');
-                        if (n.EndsWith("/") || !(n == patchEntry || n.StartsWith(filesPrefix, StringComparison.Ordinal))) continue;
-                        if (n.Split('/').Any(part => part == ".." || part == "" || part.Contains(":")))
-                            throw new Fail($"unsafe path {n} in {zipName}");
-                        string to = System.IO.Path.Combine(stage, n.Replace('/', '\\'));
-                        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(to));
-                        e.ExtractToFile(to, true);
-                        gotPatch |= n == patchEntry;
-                    }
-                if (!gotPatch) throw new Fail($"{zipName} has no {patchEntry}");
-                var fresh = Patch.Load(System.IO.Path.Combine(stage, patchEntry));
-                if (fresh.Name != p.Name || fresh.Version != best.ver)
-                    throw new Fail($"{zipName} holds {fresh.Name} {fresh.Version}, not {p.Name} {best.ver}");
-                string oldFiles = System.IO.Path.Combine(dir, p.Name + "-files"), newFiles = System.IO.Path.Combine(stage, p.Name + "-files");
-                if (Directory.Exists(oldFiles)) Directory.Delete(oldFiles, true);
-                if (Directory.Exists(newFiles)) CopyDir(newFiles, oldFiles);
-                File.Copy(System.IO.Path.Combine(stage, patchEntry), p.Path, true);
+                foreach (var e in za.Entries)
+                {
+                    string n = e.FullName.Replace('\\', '/');
+                    if (n.EndsWith("/") || !(n == patchEntry || n.StartsWith(filesPrefix, StringComparison.Ordinal))) continue;
+                    if (n.Split('/').Any(part => part == ".." || part == "" || part.Contains(":")))
+                        throw new Fail($"unsafe path {n} in {what}");
+                    string to = Path.Combine(stage, n.Replace('/', '\\'));
+                    Directory.CreateDirectory(Path.GetDirectoryName(to));
+                    e.ExtractToFile(to, true);
+                    gotPatch |= n == patchEntry;
+                }
+                if (!gotPatch) throw new Fail($"{what} has no {patchEntry}");
+                var p = Patch.Load(Path.Combine(stage, patchEntry));
+                if (p.Name != name) throw new Fail($"{what} holds {p.Name}, not {name}");
+                return p;
             }
-            finally { try { Directory.Delete(stage, true); } catch { } }
-            Console.WriteLine($"  {p.Name}: now {best.ver}");
-            return true;
         }
 
-        static void CopyDir(string from, string to)
+        // The mod built into this exe, or null for a plain installer.
+        public static Patch Embedded()
         {
-            Directory.CreateDirectory(to);
-            foreach (var f in Directory.GetFiles(from)) File.Copy(f, System.IO.Path.Combine(to, System.IO.Path.GetFileName(f)), true);
-            foreach (var d in Directory.GetDirectories(from)) CopyDir(d, System.IO.Path.Combine(to, System.IO.Path.GetFileName(d)));
+            using (var r = typeof(Bundle).Assembly.GetManifestResourceStream("mod.zip"))
+            {
+                if (r == null) return null;
+                var ms = new MemoryStream();
+                r.CopyTo(ms);
+                return Unpack(ms.ToArray(), "the built-in mod");
+            }
+        }
+
+        public static void Cleanup()
+        {
+            foreach (var t in temps) try { Directory.Delete(t, true); } catch { }
         }
     }
 
@@ -510,8 +536,9 @@ namespace DirtTownModInstaller
                 string build = GameBuild(game);
                 Console.WriteLine($"Dirt Town: {game}" + (build != null ? $" (build {build})" : ""));
                 var patches = FindPatches();
-                if (action != "restore" && !offline && Releases.Update(patches)) patches = FindPatches();
-                Console.WriteLine(patches.Count == 0 ? "Mods: none found next to this program" :
+                if (patches.Count == 0 && Bundle.Embedded() is Patch built) patches.Add(built);
+                if (action != "restore" && !offline) patches = Releases.Update(patches);
+                Console.WriteLine(patches.Count == 0 ? "Mods: none built in, and none found next to this program" :
                     "Mods:\n" + string.Join("\n", patches.Select(p => $"  {p.Name}" + (p.Version != null ? $" {p.Version}" : "") +
                         (p.Game != null ? $" (for build {p.Game})" : "") + (p.Description != null ? $": {p.Description}" : ""))));
                 Console.WriteLine();
@@ -521,6 +548,7 @@ namespace DirtTownModInstaller
             }
             catch (Fail f) { Console.WriteLine($"\nCannot continue: {f.Message}"); code = 1; }
             catch (Exception e) { Console.WriteLine($"\nSomething went wrong: {e}"); code = 2; }
+            Bundle.Cleanup();
             if (pauseAtEnd) { Console.WriteLine("\nPress Enter to close."); Console.ReadLine(); }
             return code;
         }
@@ -535,7 +563,7 @@ namespace DirtTownModInstaller
                 Console.Write("Choose 1, 2 or 3: ");
                 var c = (Console.ReadLine() ?? "3").Trim();
                 Console.WriteLine();
-                if (c == "1" && !haveMods) { Console.WriteLine("No .dtpatch files are next to this program.\n"); continue; }
+                if (c == "1" && !haveMods) { Console.WriteLine("This installer has no mod in it, and no .dtpatch files are next to it.\n"); continue; }
                 if (c == "1") return "install";
                 if (c == "2") return "restore";
                 if (c == "3") return null;
@@ -709,7 +737,7 @@ namespace DirtTownModInstaller
 
         static void Install(string game, List<Patch> patches)
         {
-            if (patches.Count == 0) throw new Fail("no .dtpatch files are next to this program");
+            if (patches.Count == 0) throw new Fail("this installer has no mod in it, and no .dtpatch files are next to it");
             CheckGameVersion(game, patches);
             CheckNotRunning();
             string pack = Path.Combine(game, "data.pack"), orig = pack + ".orig", tmp = pack + ".new";
@@ -728,6 +756,7 @@ namespace DirtTownModInstaller
                         if (touchedBy.TryGetValue(file, out var other))
                             Console.WriteLine($"  note: {file} is also changed by {other}; {p.Name} is applied on top");
                         touchedBy[file] = p.Name;
+                        foreach (var o in ops) Console.WriteLine("  " + Describe(file, o));
                         if (ops.Any(o => o.Kind == "replace"))
                         {
                             var from = Path.Combine(Path.GetDirectoryName(p.Path), p.Name + "-files", file.Replace('/', '\\'));
@@ -766,6 +795,21 @@ namespace DirtTownModInstaller
             WriteState(game, origSha, newSha, string.Join(", ", patches.Select(p => p.Version != null ? $"{p.Name} {p.Version}" : p.Name)));
             Console.WriteLine($"\nDone: {patches.Count} mod(s) installed. Start Dirt Town as usual.");
             Console.WriteLine("To remove them, run this again and choose 2, or verify the game files in Steam.");
+        }
+
+        static string Describe(string file, Op o)
+        {
+            switch (o.Kind)
+            {
+                case "set":
+                    return $"{file} {o.Table}{(o.Where != null ? $" ({o.Where})" : "")} {o.Key}: " +
+                           (o.Expect != null ? $"{o.Expect} -> " : "") + o.Value;
+                case "append":
+                    var tables = o.Lines.Select(l => l.Trim()).Where(l => l.StartsWith("[")).ToList();
+                    return $"{file}: adds " + (tables.Count > 0 ? string.Join(", ", tables) : $"{o.Lines.Count} line(s)");
+                default:
+                    return $"{file}: replaced with the mod's own file";
+            }
         }
 
         static void Restore(string game)

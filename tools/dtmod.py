@@ -34,7 +34,7 @@ Commands:
 The game folder defaults to the Steam library path; override with
 DIRTTOWN_GAME_DIR.
 """
-import argparse, difflib, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, zlib
+import argparse, difflib, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dtpack  # noqa: E402
@@ -523,11 +523,12 @@ INSTALL_README = """{mod} {version}: a Dirt Town mod
 
 Install
   1. Close Dirt Town.
-  2. Unzip this folder anywhere.
-  3. Double-click DirtTownModInstaller.exe and choose 1.
+  2. Double-click DirtTownModInstaller.exe and choose 1. You can run it
+     straight from the zip; it has the mod built in.
      It finds Dirt Town through Steam, keeps a copy of the original
      data.pack as data.pack.orig, and changes only the settings this mod
-     lists in {mod}.dtpatch.
+     lists in {mod}.dtpatch (plain text, for reading; the installer shows
+     each change as it makes it).
 
 Windows may warn that the program is from an unknown publisher: choose
 "More info", then "Run anyway".
@@ -546,10 +547,13 @@ After a Dirt Town update
 """
 
 
-def build_installer():
+def build_installer(bundle=None):
+    """Build the installer; with `bundle` (a zip of NAME.dtpatch + NAME-files/) the mod is
+    built into the exe, so it works on its own (e.g. run straight from the download zip)."""
     exe = os.path.join(INSTALLER, "bin", "Release", "net48", "DirtTownModInstaller.exe")
-    r = subprocess.run(["dotnet", "build", "-c", "Release", "-nologo", "-v", "q"], cwd=INSTALLER,
-                       capture_output=True, text=True)
+    cmd = ["dotnet", "build", "-c", "Release", "-nologo", "-v", "q", "--no-incremental",
+           f"-p:ModBundle={os.path.abspath(bundle) if bundle else ''}"]
+    r = subprocess.run(cmd, cwd=INSTALLER, capture_output=True, text=True)
     if r.returncode != 0 or not os.path.exists(exe):
         die("building the installer failed:\n" + r.stdout[-2000:] + r.stderr[-2000:])
     return exe
@@ -580,7 +584,16 @@ def package(mod):
             dst = os.path.join(stage, f"{mod}-files", rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(os.path.join(files_dir(mod), rel), dst)
-    shutil.copy2(build_installer(), os.path.join(stage, "DirtTownModInstaller.exe"))
+    # The patch stays in the zip: installers download release zips and read it from there
+    # (1.1.0 needs it), and players can read it. The exe carries its own copy too.
+    with tempfile.TemporaryDirectory() as td:
+        bundle = os.path.join(td, "mod.zip")
+        with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as z:
+            for root, _, names in os.walk(stage):
+                for n in sorted(names):
+                    full = os.path.join(root, n)
+                    z.write(full, os.path.relpath(full, stage).replace(os.sep, "/"))
+        shutil.copy2(build_installer(bundle), os.path.join(stage, "DirtTownModInstaller.exe"))
     with open(os.path.join(stage, "README.txt"), "w", encoding="utf-8", newline="\r\n") as f:
         f.write(INSTALL_README.format(mod=mod, version=version, desc=meta.get("description", "")))
     zpath = shutil.make_archive(stage, "zip", stage)
@@ -607,8 +620,8 @@ def release_notes(mod, meta, files):
             elif op["op"] == "replace":
                 lines.append(f"- `{rel}`: replaced with the mod's own file")
     lines += ["", "## Install (Windows)", "",
-              f"Download `{mod}-{meta['version']}.zip`, unzip it anywhere, close Dirt Town, run "
-              "`DirtTownModInstaller.exe` and choose 1. It keeps your original `data.pack` as "
+              f"Download `{mod}-{meta['version']}.zip`, close Dirt Town, open the zip and run "
+              "`DirtTownModInstaller.exe` (no need to unzip it first), then choose 1. It keeps your original `data.pack` as "
               "`data.pack.orig`; run it again and choose 2 to remove the mod, or verify the game "
               "files in Steam.", "",
               "Windows may say the program is from an unknown publisher: choose **More info**, "
