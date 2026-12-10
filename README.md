@@ -13,7 +13,9 @@ stored as patches (`.dtpatch`) that edit your own copy of the game.
 
 The installer finds Dirt Town through Steam, keeps your original `data.pack` as
 `data.pack.orig`, and changes only what the mod's `.dtpatch` lists (it is plain text; open it
-to see). To remove the mod, run it again and choose **2**, or use Steam's *Verify integrity of
+to see). Before installing, it downloads the mod's latest release from GitHub if
+there is a newer one, and checks that your game version (Steam build) is the one the mod was
+made for. If it isn't, it asks whether you are sure before going ahead. To remove the mod, run it again and choose **2**, or use Steam's *Verify integrity of
 game files*. A game update removes mods too; run the installer again afterwards.
 
 ## Mods
@@ -100,6 +102,9 @@ tools/dtmod.py install   # re-apply your mods
 
 `rebase` keeps the previous base in `base-<timestamp>/` and reports any mod that no longer
 applies, or whose expected shipped values changed.
+
+The base's Steam build id is kept in `data.pack.build`. `release` writes it into the patch as
+`game: <build>`, and the Windows installer compares it with the player's build.
 
 ### Comparing game builds
 

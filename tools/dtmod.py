@@ -52,6 +52,8 @@ GAME = os.environ.get("DIRTTOWN_GAME_DIR",
 INSTALLED = os.path.join(GAME, "data.pack")
 BACKUP = os.path.join(GAME, "data.pack.orig")
 MODINFO = os.path.join(GAME, "data.pack.modinfo")
+STEAM_MANIFEST = os.path.normpath(os.path.join(GAME, "..", "..", "appmanifest_5275590.acf"))
+BASE_BUILD = os.path.join(ROOT, "data.pack.build")
 INSTALLER = os.path.join(ROOT, "installer", "DirtTownModInstaller")
 DIST = os.path.join(ROOT, "dist")
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
@@ -100,6 +102,34 @@ def installed_by_us(h, base_h):
     even if a later `build` replaced the manifest."""
     info = read_modinfo()
     return info.get("installed_sha256") == h and info.get("orig_sha256") == base_h
+
+
+def base_build():
+    """Steam build id of the base pack. Recorded in data.pack.build (with the
+    base's sha256) the first time the game folder shows that the installed
+    game is the base build: Steam's pack, or a build we made from it."""
+    base_h = sha256(BASE)
+    try:
+        bid, h = open(BASE_BUILD).read().split()
+        if h == base_h:
+            return bid
+    except (FileNotFoundError, ValueError):
+        pass
+    inst_h = sha256(INSTALLED) if os.path.isfile(INSTALLED) else None
+    manifest = load_manifest()
+    if not (inst_h == base_h or (manifest and inst_h == manifest["sha256"])
+            or installed_by_us(inst_h, base_h)):
+        die("cannot tell which game build the base pack is: the installed pack is neither the\n"
+            "base nor our build. If Steam updated the game, run `dtmod.py rebase` first.")
+    try:
+        m = re.search(r'"buildid"\s+"(\d+)"', open(STEAM_MANIFEST).read())
+    except FileNotFoundError:
+        m = None
+    if not m:
+        die(f"no buildid in {STEAM_MANIFEST}")
+    with open(BASE_BUILD, "w") as f:
+        f.write(f"{m.group(1)} {base_h}\n")
+    return m.group(1)
 
 
 def require_base():
@@ -263,6 +293,11 @@ def cmd_status(args):
     base_h = sha256(BASE)
     manifest = load_manifest()
     print(f"game folder: {GAME}")
+    try:
+        bb = base_build()
+    except SystemExit:
+        bb = "unknown (run `dtmod.py rebase`?)"
+    print(f"base build:  {bb}")
     print(f"installed:   {classify(sha256(INSTALLED), base_h, manifest)}" if os.path.isfile(INSTALLED)
           else "installed:   no data.pack found")
     print(f"backup:      {'ok' if os.path.exists(BACKUP) and sha256(BACKUP) == base_h else 'MISSING or different'}")
@@ -274,7 +309,8 @@ def cmd_status(args):
         print(f"disabled:    {', '.join(disabled)}")
     for mod in mods:
         meta, files = load_patch(mod)
-        print(f"  {mod} {meta.get('version', '(no version)')}")
+        made_for = f", made for build {meta['game']}" if meta.get("game") else ""
+        print(f"  {mod} {meta.get('version', '(no version)')}{made_for}")
         for rel, ops in files.items():
             kinds = sorted({op["op"] for op in ops})
             print(f"    {rel}: {len(ops)} edit(s) ({', '.join(kinds)})")
@@ -465,7 +501,8 @@ def cmd_rebase(args):
     shutil.copy2(INSTALLED, BASE)
     os.replace(new_dir, EXTRACTED)
     shutil.copy2(INSTALLED, BACKUP)
-    print(f"new base adopted; previous base kept in {os.path.relpath(old_root, ROOT)}/")
+    print(f"new base adopted (game build {base_build()}); previous base kept in "
+          f"{os.path.relpath(old_root, ROOT)}/")
     print("checking every mod against the updated files:")
     for mod in all_mods():
         notes = []
@@ -499,6 +536,11 @@ Remove
   Run DirtTownModInstaller.exe again and choose 2. Or, in Steam:
   Dirt Town > Properties > Installed Files > Verify integrity of game files.
 
+Updates
+  Each time you install, the installer downloads the newest release of the
+  mod from GitHub if there is one. It also checks that your Dirt Town version
+  is the one the mod was made for, and asks before installing if it is not.
+
 After a Dirt Town update
   Steam replaces data.pack, which removes the mod. Run the installer again.
 """
@@ -530,7 +572,9 @@ def package(mod):
     if os.path.isdir(stage):
         shutil.rmtree(stage)
     os.makedirs(stage)
-    shutil.copy2(patch_path(mod), os.path.join(stage, f"{mod}.dtpatch"))
+    meta["game"] = base_build()
+    with open(os.path.join(stage, f"{mod}.dtpatch"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(dtpatch.write(meta, files))
     for rel, ops in files.items():
         if any(op["op"] == "replace" for op in ops):
             dst = os.path.join(stage, f"{mod}-files", rel)
@@ -549,7 +593,8 @@ def cmd_package(args):
 
 
 def release_notes(mod, meta, files):
-    lines = [meta.get("description", ""), "", "## Changes", ""]
+    lines = [meta.get("description", ""), "", f"Made for Dirt Town build {meta['game']}.",
+             "", "## Changes", ""]
     for rel, ops in files.items():
         for op in ops:
             if op["op"] == "set":
@@ -598,10 +643,12 @@ def cmd_release(args):
         die(f"tag {tag} already exists")
     # version line
     meta, files = load_patch(mod)
-    old = meta.get("version")
+    old = meta.get("version"), meta.get("game")
     meta["version"] = version
+    meta["game"] = base_build()
     if dry:
-        print(f"[dry run] would set {mod} version {old} -> {version}, commit, tag {tag}, push")
+        print(f"[dry run] would set {mod} version {old[0]} -> {version}, game build "
+              f"{old[1]} -> {meta['game']}, commit, tag {tag}, push")
         saved = open(patch_path(mod), encoding="utf-8").read()
         save_patch(mod, meta, files)
         try:
@@ -611,7 +658,7 @@ def cmd_release(args):
         print(f"[dry run] packaged {os.path.relpath(zpath, ROOT)}")
         print("[dry run] release notes:\n" + release_notes(mod, meta, files))
         return
-    if old != version:
+    if old != (version, meta["game"]):
         save_patch(mod, meta, files)
         git("add", os.path.relpath(patch_path(mod), ROOT))
         git("commit", "-q", "-m", f"{mod} {version}")

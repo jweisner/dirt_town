@@ -6,8 +6,16 @@
 // (the same record tools/dtmod.py keeps). Every install starts again from
 // data.pack.orig, so installing twice never stacks.
 //
+// Before installing it downloads the latest release of each mod from GitHub
+// (when that is newer than the copy beside it), and checks that the game's
+// Steam build matches the one the mod was made for (the patch's 'game:' line);
+// if not, the player has to confirm.
+//
 // Usage: DirtTownModInstaller.exe [--install | --restore] [--game DIR] [--yes]
-//   With no action it shows a menu. --yes skips the closing "press Enter".
+//                                 [--offline] [--ignore-version]
+//   With no action it shows a menu. --yes skips the closing "press Enter" and
+//   never asks (a version mismatch then stops unless --ignore-version).
+//   --offline skips the download.
 
 using System;
 using System.Collections.Generic;
@@ -15,6 +23,10 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -187,12 +199,13 @@ namespace DirtTownModInstaller
 
     class Patch
     {
-        public string Name, Version, Description, Path;
+        public string Name, Version, Description, Game, Path;
         public List<(string file, List<Op> ops)> Files = new List<(string, List<Op>)>();
 
         static readonly Regex Header = new Regex(@"^\[\[?[^\[\]\s]+\]\]?\s*(#.*)?$");
         static readonly Regex TableSpec = new Regex(@"^(\[\[[^\]]+\]\]|\[[^\]]*\])\s*(?:\(([^)]*)\))?\s*");
         static readonly Regex KeyLine = new Regex(@"^(\s*)([A-Za-z0-9_\-]+)\s*=\s*(.*?)\s*$");
+        static readonly Regex MetaLine = new Regex(@"^[a-z][a-z_]*:");
 
         static string Norm(string kv)
         {
@@ -212,9 +225,19 @@ namespace DirtTownModInstaller
             {
                 string line = lines[i].Trim();
                 if (line.Length == 0 || line.StartsWith("#")) continue;
-                if (cur == null && line.StartsWith("name:")) { p.Name = line.Substring(5).Trim(); continue; }
-                if (cur == null && line.StartsWith("description:")) { p.Description = line.Substring(12).Trim(); continue; }
-                if (cur == null && line.StartsWith("version:")) { p.Version = line.Substring(8).Trim(); continue; }
+                if (cur == null && MetaLine.IsMatch(line))
+                {
+                    int colon = line.IndexOf(':');
+                    string val = line.Substring(colon + 1).Trim();
+                    switch (line.Substring(0, colon))
+                    {
+                        case "name": p.Name = val; break;
+                        case "version": p.Version = val; break;
+                        case "description": p.Description = val; break;
+                        case "game": p.Game = val; break;
+                    }
+                    continue;                                   // unknown header keys are ignored
+                }
                 int sp = line.IndexOf(' ');
                 string word = sp < 0 ? line : line.Substring(0, sp), rest = sp < 0 ? "" : line.Substring(sp + 1);
                 if (word == "file") { curFile = rest.Trim(); cur = new List<Op>(); p.Files.Add((curFile, cur)); continue; }
@@ -317,12 +340,149 @@ namespace DirtTownModInstaller
         }
     }
 
+    // ------------------------------------------------------------- releases
+
+#pragma warning disable CS0649   // filled in by DataContractJsonSerializer
+    [DataContract] class GhAsset
+    {
+        [DataMember(Name = "name")] public string Name;
+        [DataMember(Name = "browser_download_url")] public string Url;
+    }
+
+    [DataContract] class GhRelease
+    {
+        [DataMember(Name = "tag_name")] public string Tag;
+        [DataMember(Name = "draft")] public bool Draft;
+        [DataMember(Name = "prerelease")] public bool Prerelease;
+        [DataMember(Name = "assets")] public GhAsset[] Assets;
+    }
+
+#pragma warning restore CS0649
+
+    static class Releases
+    {
+        const string Api = "https://api.github.com/repos/jweisner/dirt_town/releases?per_page=100";
+
+        static HttpClient Client()
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var c = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            c.DefaultRequestHeaders.UserAgent.ParseAdd("DirtTownModInstaller/1.1");
+            return c;
+        }
+
+        static System.Version ParseVersion(string s) =>
+            System.Version.TryParse(s, out var v) && s.Count(ch => ch == '.') == 2 ? v : null;
+
+        // Replaces each patch beside the program with its newest release when that is newer.
+        // Returns true when anything was downloaded. Never throws: a failure keeps the local copy.
+        public static bool Update(List<Patch> patches)
+        {
+            if (patches.Count == 0) return false;
+            Console.WriteLine("Checking GitHub for newer versions of the mods...");
+            GhRelease[] releases;
+            try
+            {
+                using (var c = Client())
+                {
+                    c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+                    var json = c.GetByteArrayAsync(Api).GetAwaiter().GetResult();
+                    using (var ms = new MemoryStream(json))
+                        releases = (GhRelease[])new DataContractJsonSerializer(typeof(GhRelease[])).ReadObject(ms);
+                }
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"  could not check ({Inner(e)}); using the mods in this folder.\n");
+                return false;
+            }
+            bool any = false;
+            foreach (var p in patches)
+            {
+                try { any |= UpdateOne(p, releases); }
+                catch (Exception e) { Console.WriteLine($"  {p.Name}: download failed ({Inner(e)}); using the copy in this folder"); }
+            }
+            Console.WriteLine();
+            return any;
+        }
+
+        static string Inner(Exception e)
+        {
+            while (e.InnerException != null) e = e.InnerException;
+            return e.Message;
+        }
+
+        static bool UpdateOne(Patch p, GhRelease[] releases)
+        {
+            string prefix = p.Name + "-v";
+            var best = releases
+                .Where(r => !r.Draft && !r.Prerelease && r.Tag != null && r.Tag.StartsWith(prefix, StringComparison.Ordinal))
+                .Select(r => (r, ver: r.Tag.Substring(prefix.Length)))
+                .Where(x => ParseVersion(x.ver) != null)
+                .OrderByDescending(x => ParseVersion(x.ver))
+                .FirstOrDefault();
+            if (best.r == null) { Console.WriteLine($"  {p.Name}: no releases found; using the copy in this folder"); return false; }
+            var local = p.Version == null ? null : ParseVersion(p.Version);
+            if (local != null && local >= ParseVersion(best.ver))
+            {
+                Console.WriteLine($"  {p.Name} {p.Version} is the latest");
+                return false;
+            }
+            string zipName = $"{p.Name}-{best.ver}.zip";
+            var asset = (best.r.Assets ?? new GhAsset[0]).FirstOrDefault(a => a.Name == zipName)
+                        ?? throw new Fail($"release {best.r.Tag} has no {zipName}");
+            Console.WriteLine($"  {p.Name}: downloading {best.ver} (this folder has {p.Version ?? "no version"})...");
+            byte[] zip;
+            using (var c = Client()) zip = c.GetByteArrayAsync(asset.Url).GetAwaiter().GetResult();
+
+            // Unpack only the patch and its own files into a scratch folder, check it, then swap it in.
+            string dir = System.IO.Path.GetDirectoryName(p.Path);
+            string stage = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dtmod-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stage);
+            try
+            {
+                string patchEntry = p.Name + ".dtpatch", filesPrefix = p.Name + "-files/";
+                bool gotPatch = false;
+                using (var za = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read))
+                    foreach (var e in za.Entries)
+                    {
+                        string n = e.FullName.Replace('\\', '/');
+                        if (n.EndsWith("/") || !(n == patchEntry || n.StartsWith(filesPrefix, StringComparison.Ordinal))) continue;
+                        if (n.Split('/').Any(part => part == ".." || part == "" || part.Contains(":")))
+                            throw new Fail($"unsafe path {n} in {zipName}");
+                        string to = System.IO.Path.Combine(stage, n.Replace('/', '\\'));
+                        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(to));
+                        e.ExtractToFile(to, true);
+                        gotPatch |= n == patchEntry;
+                    }
+                if (!gotPatch) throw new Fail($"{zipName} has no {patchEntry}");
+                var fresh = Patch.Load(System.IO.Path.Combine(stage, patchEntry));
+                if (fresh.Name != p.Name || fresh.Version != best.ver)
+                    throw new Fail($"{zipName} holds {fresh.Name} {fresh.Version}, not {p.Name} {best.ver}");
+                string oldFiles = System.IO.Path.Combine(dir, p.Name + "-files"), newFiles = System.IO.Path.Combine(stage, p.Name + "-files");
+                if (Directory.Exists(oldFiles)) Directory.Delete(oldFiles, true);
+                if (Directory.Exists(newFiles)) CopyDir(newFiles, oldFiles);
+                File.Copy(System.IO.Path.Combine(stage, patchEntry), p.Path, true);
+            }
+            finally { try { Directory.Delete(stage, true); } catch { } }
+            Console.WriteLine($"  {p.Name}: now {best.ver}");
+            return true;
+        }
+
+        static void CopyDir(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (var f in Directory.GetFiles(from)) File.Copy(f, System.IO.Path.Combine(to, System.IO.Path.GetFileName(f)), true);
+            foreach (var d in Directory.GetDirectories(from)) CopyDir(d, System.IO.Path.Combine(to, System.IO.Path.GetFileName(d)));
+        }
+    }
+
     // ------------------------------------------------------------- installer
 
     static class Program
     {
         const string AppId = "5275590";
-        static bool pauseAtEnd = true;
+        static bool pauseAtEnd = true, ignoreVersion = false;
 
         static int Main(string[] args)
         {
@@ -332,6 +492,7 @@ namespace DirtTownModInstaller
             try
             {
                 string action = null, game = null;
+                bool offline = false;
                 for (int i = 0; i < args.Length; i++)
                 {
                     switch (args[i])
@@ -340,14 +501,19 @@ namespace DirtTownModInstaller
                         case "--restore": action = "restore"; break;
                         case "--yes": pauseAtEnd = false; break;
                         case "--game": game = args[++i]; break;
+                        case "--offline": offline = true; break;
+                        case "--ignore-version": ignoreVersion = true; break;
                         default: throw new Fail($"unknown option {args[i]}");
                     }
                 }
                 game = game ?? FindGame();
-                Console.WriteLine($"Dirt Town: {game}");
+                string build = GameBuild(game);
+                Console.WriteLine($"Dirt Town: {game}" + (build != null ? $" (build {build})" : ""));
                 var patches = FindPatches();
+                if (action != "restore" && !offline && Releases.Update(patches)) patches = FindPatches();
                 Console.WriteLine(patches.Count == 0 ? "Mods: none found next to this program" :
-                    "Mods:\n" + string.Join("\n", patches.Select(p => $"  {p.Name}" + (p.Version != null ? $" {p.Version}" : "") + (p.Description != null ? $": {p.Description}" : ""))));
+                    "Mods:\n" + string.Join("\n", patches.Select(p => $"  {p.Name}" + (p.Version != null ? $" {p.Version}" : "") +
+                        (p.Game != null ? $" (for build {p.Game})" : "") + (p.Description != null ? $": {p.Description}" : ""))));
                 Console.WriteLine();
                 if (action == null) action = Menu(patches.Count > 0);
                 if (action == "install") Install(game, patches);
@@ -423,6 +589,45 @@ namespace DirtTownModInstaller
             var typed = (Console.ReadLine() ?? "").Trim().Trim('"');
             if (!IsGameDir(typed)) throw new Fail("that folder does not have dirttown.exe and data.pack");
             return typed;
+        }
+
+        // Steam build id of the installed game, from the app manifest two folders up; null if unknown.
+        static string GameBuild(string game)
+        {
+            try
+            {
+                var acf = Path.GetFullPath(Path.Combine(game, "..", "..", $"appmanifest_{AppId}.acf"));
+                if (!File.Exists(acf)) return null;
+                var m = Regex.Match(File.ReadAllText(acf), "\"buildid\"\\s+\"(\\d+)\"");
+                return m.Success ? m.Groups[1].Value : null;
+            }
+            catch { return null; }
+        }
+
+        // Asks before installing a mod made for another game build (or one that does not say).
+        static void CheckGameVersion(string game, List<Patch> patches)
+        {
+            string build = GameBuild(game);
+            var problems = new List<string>();
+            if (build == null) problems.Add("Could not read which version of Dirt Town is installed (Steam's app manifest was not found).");
+            foreach (var p in patches)
+            {
+                string label = p.Version != null ? $"{p.Name} {p.Version}" : p.Name;
+                if (p.Game == null) problems.Add($"{label} does not say which version of Dirt Town it was made for.");
+                else if (build != null && p.Game != build) problems.Add($"{label} was made for Dirt Town build {p.Game}, but yours is build {build}.");
+                else if (build == null) problems.Add($"{label} was made for Dirt Town build {p.Game}.");
+            }
+            if (problems.Count == 0) { Console.WriteLine($"Game version: build {build}, as the mods expect."); return; }
+            Console.WriteLine("\nThe game version does not match:");
+            foreach (var m in problems) Console.WriteLine($"  {m}");
+            Console.WriteLine("The mod may not work, or may change settings the new version uses differently.");
+            Console.WriteLine("When a release of the mod for your version comes out, run this again to get it.");
+            if (ignoreVersion) { Console.WriteLine("Installing anyway (--ignore-version).\n"); return; }
+            if (!pauseAtEnd) throw new Fail("the game version does not match the mod; add --ignore-version to install anyway");
+            Console.Write("Are you sure you want to install it anyway? Type y for yes, or press Enter to stop: ");
+            var a = (Console.ReadLine() ?? "").Trim().ToLowerInvariant();
+            Console.WriteLine();
+            if (a != "y" && a != "yes") throw new Fail("stopped; nothing was changed");
         }
 
         // ----- state
@@ -505,6 +710,7 @@ namespace DirtTownModInstaller
         static void Install(string game, List<Patch> patches)
         {
             if (patches.Count == 0) throw new Fail("no .dtpatch files are next to this program");
+            CheckGameVersion(game, patches);
             CheckNotRunning();
             string pack = Path.Combine(game, "data.pack"), orig = pack + ".orig", tmp = pack + ".new";
             string origSha = EnsureOriginal(game);

@@ -11,7 +11,14 @@ Format (UTF-8 text, one instruction per line, '#' lines are comments):
   dtpatch 1
   name: smoothbrains
   version: 1.0.0
+  game: 27290801                          (Steam build id of the game the patch
+                                           was made for; set by `dtmod.py release`,
+                                           the installer asks before using it on
+                                           another build)
   description: one line shown by the installer
+
+Other 'key: value' lines before the first 'file' are kept and ignored, so new
+header keys do not break older readers of this format.
 
   file materials/materials.toml
   set [soil] pack_rate = 2.0
@@ -59,7 +66,7 @@ def parse(text):
         raw = lines[i]; line = raw.strip(); i += 1
         if not line or line.startswith("#"):
             continue
-        if cur is None and re.match(r"^(name|version|description):", line):
+        if cur is None and re.match(r"^[a-z][a-z_]*:", line):
             k, v = line.split(":", 1); meta[k] = v.strip(); continue
         word, _, rest = line.partition(" ")
         if word == "file":
@@ -227,6 +234,8 @@ def write(meta, files):
     out = ["dtpatch 1", f"name: {meta['name']}"]
     if meta.get("version"):
         out.append(f"version: {meta['version']}")
+    if meta.get("game"):
+        out.append(f"game: {meta['game']}")
     if meta.get("description"):
         out.append(f"description: {meta['description']}")
     for path, ops in files.items():
