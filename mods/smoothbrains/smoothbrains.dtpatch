@@ -1,7 +1,7 @@
 dtpatch 1
 name: smoothbrains
 version: 1.0.0
-description: Faster vibrated compaction, a crusher with 5x yield at double speed, and a hooklift, tipper and feeder in the shop.
+description: Faster vibrated compaction and a crusher with 5x yield at double speed.
 
 file machines/wheeled_crusher.toml
 expect [crush] rate_lps = 240
@@ -13,15 +13,6 @@ file materials/materials.toml
 expect [soil] pack_rate = 0.5
 set [soil] pack_rate = 2.0
 
-file shop.toml
-append
-| [hooklift]
-| price = 1.0
-| tagline = "A hooklift truck: it pulls a bin up onto its back by the hook, carries it, tips it and sets it down where you want it."
-| [tipper]
-| price = 1.0
-| tagline = "A spare tipper body for the hooklift: drop one to fill while the truck hauls another."
-| [feeder]
-| price = 1.0
-| tagline = "A tracked feeder: tip a load into its hopper and its belt carries it up and out the folding head onto a heap, a truck or the next machine."
-end
+file machines/screener.toml
+expect [screen] draw_lps = 120
+set [screen] draw_lps = 240
