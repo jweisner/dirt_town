@@ -100,3 +100,20 @@ tools/dtmod.py install   # re-apply your mods
 
 `rebase` keeps the previous base in `base-<timestamp>/` and reports any mod that no longer
 applies, or whose expected shipped values changed.
+
+### Comparing game builds
+
+`tools/dtversions.py` keeps every build you snapshot in `versions/`, a local git repository
+(gitignored, never pushed: it holds game files). Each snapshot is a commit tagged
+`build-<steam build id>` with the unpacked pack in `data/`, plus the exe's strings and file
+hashes in `exe/`.
+
+```bash
+tools/dtversions.py add              # snapshot the installed game (build id from Steam)
+tools/dtversions.py list
+tools/dtversions.py diff             # summary of the last two snapshots
+tools/dtversions.py diff 27184849 27290801 -p data/machines   # with text diffs
+git -C versions log --oneline -- data/shop.toml               # plain git works too
+```
+
+Snapshot a new build before `dtmod.py rebase`/`install`, while the pack is still Steam's.

@@ -25,3 +25,4 @@ __pycache__/
 /mods/*/*
 !/mods/*/*.dtpatch
 !/mods/*/*-files/
+/versions/
