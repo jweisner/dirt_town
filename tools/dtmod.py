@@ -85,6 +85,23 @@ def write_modinfo(orig_sha, installed_sha, mods):
                 f"by = dtmod.py\nwhen = {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 
 
+def read_modinfo():
+    """The record write_modinfo (or the Windows installer) left, as a dict; {} if none."""
+    try:
+        with open(MODINFO) as f:
+            return dict(l.split(" = ", 1) for l in f.read().splitlines()
+                        if " = " in l and not l.startswith("#"))
+    except FileNotFoundError:
+        return {}
+
+
+def installed_by_us(h, base_h):
+    """True when the installed pack (hash h) is a build we installed on this base,
+    even if a later `build` replaced the manifest."""
+    info = read_modinfo()
+    return info.get("installed_sha256") == h and info.get("orig_sha256") == base_h
+
+
 def require_base():
     for p in (BASE, EXTRACTED):
         if not os.path.exists(p):
@@ -203,6 +220,9 @@ def classify(h, base_h, manifest):
     if manifest and h == manifest["sha256"]:
         mods = ", ".join(manifest["mods"]) or "no mods"
         return f"modded build from {manifest['built']} ({mods})"
+    if installed_by_us(h, base_h):
+        info = read_modinfo()
+        return f"modded build from {info.get('when')} ({info.get('mods') or 'no mods'}), older than the last build"
     return "UNKNOWN (probably a Steam update; run `dtmod.py rebase`)"
 
 
@@ -215,7 +235,8 @@ def check_game_dir():
     base_h = sha256(BASE)
     h = sha256(INSTALLED)
     manifest = load_manifest()
-    if not (h == base_h or (manifest and h == manifest["sha256"])):
+    if not (h == base_h or (manifest and h == manifest["sha256"])
+            or installed_by_us(h, base_h)):
         die("the installed data.pack is neither the base pack nor our last build.\n"
             "If Steam updated the game, run `dtmod.py rebase` first.")
     if not os.path.exists(BACKUP):
