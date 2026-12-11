@@ -2,13 +2,15 @@ dtpatch 1
 name: smoothbrains
 version: 1.2.0
 game: 27290801
-description: Faster vibrated compaction, a crusher with 5x yield at double speed, and a screener that draws twice as fast.
+description: Faster vibrated compaction on fast passes, a wheeled crusher with 5x yield at double speed, a track feeder that drives twice as fast and feeds 3.5x as much, and a screener that takes in 4.7x as much.
 
 file machines/wheeled_crusher.toml
 expect [crush] rate_lps = 240
 set [crush] rate_lps = 480
 expect [crush] yield = 2.0
 set [crush] yield = 5.0
+expect [crush] draw_lps = 120
+set [crush] draw_lps = 240
 
 file materials/materials.toml
 expect [soil] pack_rate = 0.5
@@ -16,4 +18,22 @@ set [soil] pack_rate = 2.0
 
 file machines/screener.toml
 expect [screen] draw_lps = 120
-set [screen] draw_lps = 240
+set [screen] draw_lps = 560
+expect [screen] main_area_m2 = 0.08
+set [screen] main_area_m2 = 0.16
+expect [run] belt_speed = 2.0
+set [run] belt_speed = 4.0
+
+file machines/feeder.toml
+expect [drive] top_speed = 0.92
+set [drive] top_speed = 1.8
+expect [feed] rate_lps = 160
+set [feed] rate_lps = 560
+expect [feed] belt_area_m2 = 0.08
+set [feed] belt_area_m2 = 0.16
+expect [belt] speed = 2.5
+set [belt] speed = 4.0
+expect [belt] feeder_speed = 0.5
+set [belt] feeder_speed = 3.0
+expect [feed] buffer_l = 30
+set [feed] buffer_l = 1000

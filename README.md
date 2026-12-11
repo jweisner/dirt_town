@@ -22,7 +22,7 @@ game files*. A game update removes mods too; run the installer again afterwards.
 
 | Mod | What it does |
 |---|---|
-| `smoothbrains` | Faster vibrated compaction on fast passes, a wheeled crusher with 5x yield at double speed, and a screener that draws twice as fast |
+| `smoothbrains` | Faster vibrated compaction on fast passes, a wheeled crusher with 5x yield at double speed, a track feeder that drives twice as fast and feeds 3.5x as much, and a screener that takes in 4.7x as much |
 
 ---
 
