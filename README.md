@@ -85,6 +85,11 @@ tools/dtmod.py release smoothbrains 1.1.0 --dry-run   # package + print the rele
 tools/dtmod.py release smoothbrains 1.1.0
 ```
 
+Before releasing, put the release text in the patch header: `feature:` lines (one per feature,
+listed as bullets in the notes and README.txt) and `change:` lines saying in plain English what
+changed since the previous release. `release` refuses without them, and refuses `change:` lines
+identical to the previous release's.
+
 `release` requires a clean `main` that is up to date with `origin`. It sets `version:` in the
 patch, commits, tags `smoothbrains-v1.1.0`, pushes, builds `dist/smoothbrains-1.1.0.zip`
 (patch, installer, README.txt), creates the GitHub release with notes generated from the patch,

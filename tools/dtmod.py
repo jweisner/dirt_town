@@ -520,7 +520,7 @@ def cmd_rebase(args):
 
 INSTALL_README = """{mod} {version}: a Dirt Town mod
 {desc}
-
+{features}
 Install
   1. Close Dirt Town.
   2. Double-click DirtTownModInstaller.exe and choose 1. You can run it
@@ -595,7 +595,9 @@ def package(mod):
                     z.write(full, os.path.relpath(full, stage).replace(os.sep, "/"))
         shutil.copy2(build_installer(bundle), os.path.join(stage, "DirtTownModInstaller.exe"))
     with open(os.path.join(stage, "README.txt"), "w", encoding="utf-8", newline="\r\n") as f:
-        f.write(INSTALL_README.format(mod=mod, version=version, desc=meta.get("description", "")))
+        feats = "".join(f"\n  - {x}" for x in meta.get("feature", []))
+        f.write(INSTALL_README.format(mod=mod, version=version, desc=meta.get("description", ""),
+                                      features=f"\nFeatures{feats}\n" if feats else ""))
     zpath = shutil.make_archive(stage, "zip", stage)
     return zpath, meta, files
 
@@ -605,9 +607,42 @@ def cmd_package(args):
     print(f"packaged {os.path.relpath(zpath, ROOT)}")
 
 
-def release_notes(mod, meta, files):
+def previous_release(mod, version):
+    """(version, meta) of the newest released tag below VERSION, or (None, None)."""
+    key = lambda v: tuple(int(x) for x in v.split("."))
+    vers = [t[len(mod) + 2:] for t in git("tag", "--list", f"{mod}-v*").split()]
+    vers = [v for v in vers if SEMVER.match(v) and key(v) < key(version)]
+    if not vers:
+        return None, None
+    prev = max(vers, key=key)
+    rel = os.path.relpath(patch_path(mod), ROOT).replace(os.sep, "/")
+    try:
+        meta, _ = dtpatch.parse(git("show", f"{mod}-v{prev}:{rel}") + "\n")
+    except dtpatch.PatchError:
+        meta = {}
+    return prev, meta
+
+
+def check_release_text(mod, meta, version):
+    """Release notes need features and this release's own changelog."""
+    if not meta.get("feature"):
+        die(f"{mod} has no 'feature:' lines; list the mod's features in the patch header")
+    if not meta.get("change"):
+        die(f"{mod} has no 'change:' lines; describe what changed since the last release, "
+            "in plain English, in the patch header")
+    prev, pmeta = previous_release(mod, version)
+    if prev and pmeta and pmeta.get("change") == meta["change"]:
+        die(f"{mod}'s 'change:' lines are the ones released in {prev}; write this release's")
+    return prev
+
+
+def release_notes(mod, meta, files, prev=None):
     lines = [meta.get("description", ""), "", f"Made for Dirt Town build {meta['game']}.",
-             "", "## Changes", ""]
+             "", "## Features", ""]
+    lines += [f"- {f}" for f in meta.get("feature", [])]
+    lines += ["", f"## Changes since {prev}" if prev else "## Changes", ""]
+    lines += [f"- {c}" for c in meta.get("change", [])]
+    lines += ["", "## Settings changed", ""]
     for rel, ops in files.items():
         for op in ops:
             if op["op"] == "set":
@@ -659,6 +694,7 @@ def cmd_release(args):
     old = meta.get("version"), meta.get("game")
     meta["version"] = version
     meta["game"] = base_build()
+    prev = check_release_text(mod, meta, version)
     if dry:
         print(f"[dry run] would set {mod} version {old[0]} -> {version}, game build "
               f"{old[1]} -> {meta['game']}, commit, tag {tag}, push")
@@ -669,7 +705,7 @@ def cmd_release(args):
         finally:
             open(patch_path(mod), "w", encoding="utf-8", newline="\n").write(saved)
         print(f"[dry run] packaged {os.path.relpath(zpath, ROOT)}")
-        print("[dry run] release notes:\n" + release_notes(mod, meta, files))
+        print("[dry run] release notes:\n" + release_notes(mod, meta, files, prev))
         return
     if old != (version, meta["game"]):
         save_patch(mod, meta, files)
@@ -679,7 +715,7 @@ def cmd_release(args):
     git("tag", "-a", tag, "-m", f"{mod} {version}")
     git("push", "-q", "origin", "main", tag, capture=False)
     notes = os.path.join(DIST, f"{tag}-notes.md")
-    open(notes, "w", encoding="utf-8").write(release_notes(mod, meta, files))
+    open(notes, "w", encoding="utf-8").write(release_notes(mod, meta, files, prev))
     r = subprocess.run(["gh", "release", "create", tag, zpath, "--title", f"{mod} {version}",
                         "--notes-file", notes, "--verify-tag"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:

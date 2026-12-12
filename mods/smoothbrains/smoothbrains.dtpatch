@@ -3,6 +3,10 @@ name: smoothbrains
 version: 1.3.0
 game: 27290801
 description: Faster vibrated compaction on fast passes, a wheeled crusher with 5x yield at double speed, a track feeder that drives twice as fast and feeds 3.5x as much, and a screener that takes in 4.7x as much.
+feature: Soil packs four times as fast, so quick compactor passes pack much harder (a slow vibrated pass still reaches full compaction either way)
+feature: Wheeled crusher gives five times as much crushed material, crushes twice as fast and draws material in twice as fast
+feature: Track feeder drives twice as fast and feeds 3.5 times as much (560 L/s), with faster, wider belts so the material keeps moving
+feature: Screener takes in 4.7 times as much (560 L/s), on a belt that runs twice as fast and carries twice as much
 
 file machines/wheeled_crusher.toml
 expect [crush] rate_lps = 240

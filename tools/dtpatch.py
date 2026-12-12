@@ -16,6 +16,10 @@ Format (UTF-8 text, one instruction per line, '#' lines are comments):
                                            the installer asks before using it on
                                            another build)
   description: one line shown by the installer
+  feature: one feature of the mod         (repeatable; the release notes list them)
+  change: what changed since the last release, in plain English
+                                          (repeatable; `dtmod.py release` requires
+                                           them and refuses last release's lines)
 
 Other 'key: value' lines before the first 'file' are kept and ignored, so new
 header keys do not break older readers of this format.
@@ -56,6 +60,9 @@ def norm(kv):
     return f"{m.group(2)} = {m.group(3)}" if m else kv.strip()
 
 
+LIST_KEYS = ("feature", "change")   # header keys that may repeat, kept in order
+
+
 def parse(text):
     """Return (meta, {path: [op, ...]}) with ops as dicts."""
     lines = text.split("\n")
@@ -67,7 +74,12 @@ def parse(text):
         if not line or line.startswith("#"):
             continue
         if cur is None and re.match(r"^[a-z][a-z_]*:", line):
-            k, v = line.split(":", 1); meta[k] = v.strip(); continue
+            k, v = line.split(":", 1)
+            if k in LIST_KEYS:
+                meta.setdefault(k, []).append(v.strip())
+            else:
+                meta[k] = v.strip()
+            continue
         word, _, rest = line.partition(" ")
         if word == "file":
             cur = rest.strip(); files.setdefault(cur, []); continue
@@ -238,6 +250,8 @@ def write(meta, files):
         out.append(f"game: {meta['game']}")
     if meta.get("description"):
         out.append(f"description: {meta['description']}")
+    for k in LIST_KEYS:
+        out += [f"{k}: {v}" for v in meta.get(k, [])]
     for path, ops in files.items():
         out += ["", f"file {path}"]
         for op in ops:
