@@ -27,3 +27,6 @@ __pycache__/
 !/mods/*/*-files/
 /versions/
 /data.pack.build
+
+# developer's official-mod sample (README + examples), kept locally for reference
+/dirt-town-mods.zip
