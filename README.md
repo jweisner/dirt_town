@@ -127,3 +127,7 @@ git -C versions log --oneline -- data/shop.toml               # plain git works 
 ```
 
 Snapshot a new build before `dtmod.py rebase`/`install`, while the pack is still Steam's.
+
+## Game mechanics notes
+
+- [Ground compaction](docs/compaction.md): how packing, the packing cap and vibration work, with measured results
