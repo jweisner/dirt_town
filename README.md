@@ -22,7 +22,7 @@ game files*. A game update removes mods too; run the installer again afterwards.
 
 | Mod | What it does |
 |---|---|
-| `smoothbrains` | Faster vibrated compaction on fast passes, a wheeled crusher with 5x yield at double speed, a track feeder that drives twice as fast and feeds 3.5x as much, and a screener that takes in twice as much and whose folding side belt clears the track feeder's hopper |
+| `smoothbrains` | Faster vibrated compaction on fast passes, a wheeled crusher with 5x yield at double speed, a track feeder that drives twice as fast and feeds 3.5x as much, and a screener that takes in twice as much and whose folding side belt is longer and higher, to reach into the track feeder's hopper |
 
 ---
 
@@ -38,7 +38,7 @@ game files*. A game update removes mods too; run the installer again afterwards.
 | `tools/dtpack.py` | low-level `list` / `unpack` / `pack`; pack format in its docstring |
 | `tools/dtpatch.py` | the `.dtpatch` format (spec in its docstring) |
 | `tools/dtmod.py` | the workflow below |
-| `tools/screener_side_belt.py` | generates the patch lines that set how high the screener's folding side belt stops |
+| `tools/screener_side_belt.py` | generates the patch lines that set the length and height of the screener's folding side belt |
 | `tools/dtsave.py` | reads ground compaction from a save |
 | `installer/` | the Windows installer (C#, .NET Framework 4.8) |
 
@@ -68,7 +68,7 @@ tools/dtmod.py restore          # put the shipped pack back
 ```
 
 - You can also edit the `.dtpatch` by hand: `set [crush] yield = 5.0`, or an `append` block for
-  new tables, or `node` lines that turn or move a part of a `.mesh`. See `tools/dtpatch.py`.
+  new tables, or `node` lines that turn, move, stretch or scale a part of a `.mesh`. See `tools/dtpatch.py`.
 - `convert` only accepts edits a patch can express (changed values, added keys, tables added
   at the end). Working copies are gitignored, so game files never get committed.
 - Enabled mods apply in name order, each on top of the last. Disable one by renaming its

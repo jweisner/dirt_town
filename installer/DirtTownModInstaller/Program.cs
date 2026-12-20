@@ -210,7 +210,7 @@ namespace DirtTownModInstaller
         static readonly Regex Header = new Regex(@"^\[\[?[^\[\]\s]+\]\]?\s*(#.*)?$");
         static readonly Regex TableSpec = new Regex(@"^(\[\[[^\]]+\]\]|\[[^\]]*\])\s*(?:\(([^)]*)\))?\s*");
         static readonly Regex KeyLine = new Regex(@"^(\s*)([A-Za-z0-9_\-]+)\s*=\s*(.*?)\s*$");
-        static readonly Regex NodeSpec = new Regex(@"^(\S+)\s+(rotation|position)\s*=\s*(\[[^\]]*\])(?:\s+was\s+(\[[^\]]*\]))?$");
+        static readonly Regex NodeSpec = new Regex(@"^(\S+)\s+(rotation|position|stretch|scale)\s*=\s*(\[[^\]]*\])(?:\s+was\s+(\[[^\]]*\]))?$");
         static readonly Regex MetaLine = new Regex(@"^[a-z][a-z_]*:");
 
         static string Norm(string kv)
@@ -370,15 +370,17 @@ namespace DirtTownModInstaller
 
         // ----- meshes: header 24 bytes, then 64 per part (name 32, parent i32, position 3 f32, rotation 4 f32)
 
-        static float[] Floats(string text, int count)
+        static float[] Floats(string text, int count) => Numbers(text, count).Select(x => (float)x).ToArray();
+
+        static double[] Numbers(string text, int count)
         {
             var parts = text.Trim().Trim('[', ']').Split(',');
-            var v = new float[count];
+            var v = new double[count];
             if (parts.Length != count) throw new Fail($"expected {count} numbers in '{text}'");
             for (int i = 0; i < count; i++)
                 if (!double.TryParse(parts[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d)
                     || double.IsNaN(d) || double.IsInfinity(d)) throw new Fail($"expected {count} numbers in '{text}'");
-                else v[i] = (float)d;
+                else v[i] = d;
             return v;
         }
 
@@ -387,7 +389,21 @@ namespace DirtTownModInstaller
             var o = (byte[])data.Clone();
             if (o.Length < 24 || Encoding.ASCII.GetString(o, 0, 4) != "DIGM" || BitConverter.ToUInt32(o, 4) != 2) throw new Fail("not a version 2 mesh");
             long count = BitConverter.ToUInt32(o, 8);
-            if (24 + 64 * count > o.Length) throw new Fail("the mesh is cut short");
+            long prims = BitConverter.ToUInt32(o, 12), nverts = BitConverter.ToUInt32(o, 16), nidx = BitConverter.ToUInt32(o, 20);
+            long verts = 24 + 64 * count + 20 * prims;      // then 28 bytes a vertex, then u32 indices
+            if (verts + 28 * nverts + 4 * nidx != o.Length) throw new Fail("the mesh is not laid out as expected");
+            HashSet<int> OwnVertices(int part)
+            {
+                var found = new HashSet<int>();
+                for (int p = (int)(24 + 64 * count); p < verts; p += 20)
+                {
+                    if (24 + 64L * BitConverter.ToUInt32(o, p) != part) continue;
+                    long first = BitConverter.ToUInt32(o, p + 8), n = BitConverter.ToUInt32(o, p + 12), b = BitConverter.ToUInt32(o, p + 16);
+                    for (long k = first; k < first + n; k++)
+                        found.Add((int)(verts + 28 * (b + BitConverter.ToUInt32(o, (int)(verts + 28 * nverts + 4 * k)))));
+                }
+                return found;
+            }
             var at = new Dictionary<string, int>();
             for (int i = 0; i < count; i++)
             {
@@ -398,6 +414,26 @@ namespace DirtTownModInstaller
             foreach (var op in ops)
             {
                 if (op.Kind != "node") throw new Fail($"'{op.Kind}' does not apply to a mesh");
+                bool many = op.Table.EndsWith("*");
+                if (op.Key == "stretch" || op.Key == "scale")
+                {
+                    var hit = at.Where(k => many ? k.Key.StartsWith(op.Table.Substring(0, op.Table.Length - 1), StringComparison.Ordinal) : k.Key == op.Table).ToList();
+                    if (hit.Count == 0) throw new Fail($"the mesh has no part {op.Table}");
+                    var v = Numbers(op.Value, op.Key == "stretch" ? 5 : 3);
+                    int moved = 0;
+                    foreach (var part in hit)
+                        foreach (int s in OwnVertices(part.Value))
+                        {
+                            var p = new double[3];
+                            for (int i = 0; i < 3; i++) p[i] = BitConverter.ToSingle(o, s + 4 * i);
+                            if (op.Key == "stretch" && !((double)(p[0] * v[0]) + (double)(p[1] * v[1]) + (double)(p[2] * v[2]) > v[3])) continue;
+                            for (int i = 0; i < 3; i++)
+                                BitConverter.GetBytes((float)(op.Key == "scale" ? p[i] * v[i] : p[i] + v[i] * v[4])).CopyTo(o, s + 4 * i);
+                            moved++;
+                        }
+                    if (moved == 0) throw new Fail($"{op.Table} {op.Key} moves nothing");
+                    continue;
+                }
                 if (!at.TryGetValue(op.Table, out int off)) throw new Fail($"the mesh has no part {op.Table}");
                 int n = op.Key == "rotation" ? 4 : 3;
                 off += op.Key == "rotation" ? 48 : 36;
@@ -423,7 +459,7 @@ namespace DirtTownModInstaller
         }
 
         /// The .coarse made for oldMesh, stamped for newMesh; null if it was not made for it.
-        /// Right only because node edits leave vertices and triangles alone.
+        /// Right because node edits keep every vertex's number, which is all a .coarse refers to.
         public static byte[] RestampCoarse(byte[] coarse, byte[] oldMesh, byte[] newMesh)
         {
             if (coarse.Length < 16 || Encoding.ASCII.GetString(coarse, 0, 4) != "DIGC" || BitConverter.ToUInt64(coarse, 8) != Fnv1a64(oldMesh)) return null;

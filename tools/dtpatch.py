@@ -39,6 +39,12 @@ header keys do not break older readers of this format.
                                            [x, y, z] in metres, both relative to
                                            the parent part; 'was' is optional. The
                                            sibling .coarse is re-stamped to match)
+  node side_conveyor stretch = [nx, ny, nz, at, by]
+                                          (the part's own vertices farther than 'at'
+                                           along the unit direction n, in the part's
+                                           frame, move 'by' metres along it)
+  node side_belt_* scale = [x, y, z]      (the part's own vertices, about its origin;
+                                           a trailing * takes every part so named)
   replace textures/foo.png                (whole file from <name>-files/<path>
                                            beside the patch; for a mod's own
                                            assets, never the game's)
@@ -56,7 +62,7 @@ import math, re, struct, sys
 HEADER = re.compile(r"^\[\[?[^\[\]\s]+\]\]?\s*(#.*)?$")
 TABLE_SPEC = re.compile(r"^(\[\[[^\]]+\]\]|\[[^\]]*\])\s*(?:\(([^)]*)\))?\s*")
 KEYLINE = re.compile(r"^(\s*)([A-Za-z0-9_\-]+)\s*=\s*(.*?)\s*$")
-NODE_SPEC = re.compile(r"^(\S+)\s+(rotation|position)\s*=\s*(\[[^\]]*\])(?:\s+was\s+(\[[^\]]*\]))?$")
+NODE_SPEC = re.compile(r"^(\S+)\s+(rotation|position|stretch|scale)\s*=\s*(\[[^\]]*\])(?:\s+was\s+(\[[^\]]*\]))?$")
 
 
 class PatchError(Exception):
@@ -188,15 +194,46 @@ def apply_mesh_ops(data, ops, warn=print):
     if len(out) < 24 or out[:4] != b"DIGM" or struct.unpack_from("<I", out, 4)[0] != 2:
         raise PatchError("not a version 2 mesh")
     count = struct.unpack_from("<I", out, 8)[0]
-    if 24 + 64 * count > len(out):
-        raise PatchError("the mesh is cut short")
+    prims, nverts, nidx = struct.unpack_from("<3I", out, 12)
+    verts = 24 + 64 * count + 20 * prims          # then 28 bytes a vertex, then u32 indices
+    if verts + 28 * nverts + 4 * nidx != len(out):
+        raise PatchError("the mesh is not laid out as expected")
+
+    def own_vertices(part):
+        found = set()
+        for p in range(24 + 64 * count, verts, 20):
+            node, _, first, n, base = struct.unpack_from("<5I", out, p)
+            if 24 + 64 * node == part:
+                found.update(base + i for i in struct.unpack_from(f"<{n}I", out, verts + 28 * nverts + 4 * first))
+        return [verts + 28 * v for v in found]
+
     at = {bytes(out[o:o + 32]).split(b"\0")[0].decode("latin1"): o
           for o in range(24, 24 + 64 * count, 64)}
     for op in ops:
         if op["op"] != "node":
             raise PatchError(f"'{op['op']}' does not apply to a mesh")
-        if op["node"] not in at:
-            raise PatchError(f"the mesh has no part {op['node']}")
+        name = op["node"]
+        hit = [o for k, o in at.items() if (k.startswith(name[:-1]) if name.endswith("*") else k == name)]
+        if not hit:
+            raise PatchError(f"the mesh has no part {name}")
+        if op["key"] in ("stretch", "scale"):
+            v = floats(op["value"], 5 if op["key"] == "stretch" else 3)
+            moved = 0
+            for part in hit:
+                for o in own_vertices(part):
+                    p = struct.unpack_from("<3f", out, o)
+                    if op["key"] == "scale":
+                        p = [a * b for a, b in zip(p, v)]
+                    elif p[0] * v[0] + p[1] * v[1] + p[2] * v[2] > v[3]:
+                        p = [a + b * v[4] for a, b in zip(p, v)]
+                    else:
+                        continue
+                    struct.pack_into("<3f", out, o, *p); moved += 1
+            if not moved:
+                raise PatchError(f"{name} {op['key']} moves nothing")
+            continue
+        if name.endswith("*"):
+            raise PatchError(f"{op['key']} takes one part, not {name}")
         n, off = (4, 48) if op["key"] == "rotation" else (3, 36)
         off += at[op["node"]]
         new = floats(op["value"], n)
@@ -219,7 +256,7 @@ def fnv1a64(data):
 
 def restamp_coarse(coarse, old_mesh, new_mesh):
     """The .coarse made for old_mesh, stamped for new_mesh; None if it was not made for it.
-    Right only because node edits leave vertices and triangles alone."""
+    Right because node edits keep every vertex's number, which is all a .coarse refers to."""
     if coarse[:4] != b"DIGC" or struct.unpack_from("<Q", coarse, 8)[0] != fnv1a64(old_mesh):
         return None
     return coarse[:8] + struct.pack("<Q", fnv1a64(new_mesh)) + coarse[16:]
