@@ -8,7 +8,7 @@
     <AssemblyName>DirtTownModInstaller</AssemblyName>
     <RootNamespace>DirtTownModInstaller</RootNamespace>
     <Product>Dirt Town Mod Installer</Product>
-    <Version>1.2.0</Version>
+    <Version>1.4.0</Version>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>

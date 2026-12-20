@@ -496,7 +496,7 @@ namespace DirtTownModInstaller
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var c = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-            c.DefaultRequestHeaders.UserAgent.ParseAdd("DirtTownModInstaller/1.2");
+            c.DefaultRequestHeaders.UserAgent.ParseAdd("DirtTownModInstaller/1.4");
             return c;
         }
 
