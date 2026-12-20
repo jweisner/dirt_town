@@ -2,11 +2,11 @@ dtpatch 1
 name: smoothbrains
 version: 1.3.3
 game: 27489676
-description: Faster vibrated compaction on fast passes, a wheeled crusher with 5x yield at double speed, a track feeder that drives twice as fast and feeds 3.5x as much, and a screener that takes in 4.7x as much.
+description: Faster vibrated compaction on fast passes, a wheeled crusher with 5x yield at double speed, a track feeder that drives twice as fast and feeds 3.5x as much, and a screener that takes in twice as much.
 feature: Soil packs four times as fast, so quick compactor passes pack much harder (a slow vibrated pass still reaches full compaction either way)
 feature: Wheeled crusher gives five times as much crushed material, crushes twice as fast and draws material in twice as fast
 feature: Track feeder drives twice as fast and feeds 3.5 times as much (560 L/s), with faster, wider belts so the material keeps moving
-feature: Screener takes in 4.7 times as much (560 L/s), on a belt that runs twice as fast and carries twice as much
+feature: Screener takes in twice as much (240 L/s) and passes it through sooner, on belts that carry twice as much
 change: Updated for Dirt Town build 27489676 (Steam beta branch staging3); the mod's settings are unchanged
 
 file machines/wheeled_crusher.toml
@@ -23,11 +23,15 @@ set [soil] pack_rate = 2.0
 
 file machines/screener.toml
 expect [screen] draw_lps = 120
-set [screen] draw_lps = 560
+set [screen] draw_lps = 240
+expect [screen] overs_s = 6
+set [screen] overs_s = 1.5
+expect [screen] fines_s = 2.5
+set [screen] fines_s = 1.0
+expect [screen] mix_s = 10
+set [screen] mix_s = 60
 expect [screen] main_area_m2 = 0.08
 set [screen] main_area_m2 = 0.16
-expect [run] belt_speed = 2.0
-set [run] belt_speed = 4.0
 
 file machines/feeder.toml
 expect [drive] top_speed = 0.92
