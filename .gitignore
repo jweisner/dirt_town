@@ -30,3 +30,4 @@ __pycache__/
 
 # developer's official-mod sample (README + examples), kept locally for reference
 /dirt-town-mods.zip
+tools/proton-script-clock/version.dll
