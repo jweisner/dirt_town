@@ -1,7 +1,7 @@
 dtpatch 1
 name: smoothbrains
-version: 1.3.3
-game: 27489676
+version: 1.4.0
+game: 27535554
 description: Faster vibrated compaction on fast passes, a wheeled crusher with 5x yield at double speed, a track feeder that drives twice as fast and feeds 3.5x as much, and a screener that takes in twice as much and has a longer side belt that reaches into the track feeder.
 feature: Soil packs four times as fast, so quick compactor passes pack much harder (a slow vibrated pass still reaches full compaction either way)
 feature: Wheeled crusher gives five times as much crushed material, crushes twice as fast and draws material in twice as fast
