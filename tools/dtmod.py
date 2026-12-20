@@ -647,27 +647,12 @@ def check_release_text(mod, meta, version):
     return prev
 
 
-def release_notes(mod, meta, files, prev=None):
+def release_notes(mod, meta, prev=None):
     lines = [meta.get("description", ""), "", f"Made for Dirt Town build {meta['game']}.",
              "", "## Features", ""]
     lines += [f"- {f}" for f in meta.get("feature", [])]
     lines += ["", f"## Changes since {prev}" if prev else "## Changes", ""]
     lines += [f"- {c}" for c in meta.get("change", [])]
-    lines += ["", "## Settings changed", ""]
-    for rel, ops in files.items():
-        for op in ops:
-            if op["op"] == "set":
-                where = f" ({op['where']})" if op["where"] else ""
-                was = f"{op['expect']} → " if op.get("expect") is not None else ""
-                lines.append(f"- `{rel}` `{op['table']}{where} {op['key']}`: {was}{op['value']}")
-            elif op["op"] == "append":
-                tables = [l.strip() for l in op["lines"] if dtpatch.HEADER.match(l)]
-                lines.append(f"- `{rel}`: adds " + ", ".join(f"`{t}`" for t in tables))
-            elif op["op"] == "node":
-                was = f"{op['expect']} → " if op.get("expect") else ""
-                lines.append(f"- `{rel}` part `{op['node']}` {op['key']}: {was}{op['value']}")
-            elif op["op"] == "replace":
-                lines.append(f"- `{rel}`: replaced with the mod's own file")
     lines += ["", "## Install (Windows)", "",
               f"Download `{mod}-{meta['version']}.zip`, close Dirt Town, open the zip and run "
               "`DirtTownModInstaller.exe` (no need to unzip it first), then choose 1. It keeps your original `data.pack` as "
@@ -719,7 +704,7 @@ def cmd_release(args):
         finally:
             open(patch_path(mod), "w", encoding="utf-8", newline="\n").write(saved)
         print(f"[dry run] packaged {os.path.relpath(zpath, ROOT)}")
-        print("[dry run] release notes:\n" + release_notes(mod, meta, files, prev))
+        print("[dry run] release notes:\n" + release_notes(mod, meta, prev))
         return
     if old != (version, meta["game"]):
         save_patch(mod, meta, files)
@@ -729,7 +714,7 @@ def cmd_release(args):
     git("tag", "-a", tag, "-m", f"{mod} {version}")
     git("push", "-q", "origin", "main", tag, capture=False)
     notes = os.path.join(DIST, f"{tag}-notes.md")
-    open(notes, "w", encoding="utf-8").write(release_notes(mod, meta, files, prev))
+    open(notes, "w", encoding="utf-8").write(release_notes(mod, meta, prev))
     r = subprocess.run(["gh", "release", "create", tag, zpath, "--title", f"{mod} {version}",
                         "--notes-file", notes, "--verify-tag"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
