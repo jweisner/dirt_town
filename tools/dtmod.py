@@ -204,6 +204,17 @@ def apply_mod(mod, contents, warn=print):
         if cur is None:
             die(f"{mod}: the game has no file {rel}")
         try:
+            if rel.endswith(".mesh"):
+                contents[rel] = dtpatch.apply_mesh_ops(cur, ops, warn=lambda m: warn(f"{mod}: {m.strip()}"))
+                far = rel[:-5] + ".coarse"
+                old_far = contents.get(far, shipped(far))
+                if old_far is not None:
+                    stamped = dtpatch.restamp_coarse(old_far, cur, contents[rel])
+                    if stamped:
+                        contents[far] = stamped
+                    else:
+                        warn(f"{mod}: {far} was not made for {rel}; left alone")
+                continue
             new = dtpatch.apply_ops(cur.decode("utf-8"), ops, warn=lambda m: warn(f"{mod}: {m.strip()}"))
         except dtpatch.PatchError as e:
             die(f"{mod}: {rel}: {e}")
@@ -652,6 +663,9 @@ def release_notes(mod, meta, files, prev=None):
             elif op["op"] == "append":
                 tables = [l.strip() for l in op["lines"] if dtpatch.HEADER.match(l)]
                 lines.append(f"- `{rel}`: adds " + ", ".join(f"`{t}`" for t in tables))
+            elif op["op"] == "node":
+                was = f"{op['expect']} → " if op.get("expect") else ""
+                lines.append(f"- `{rel}` part `{op['node']}` {op['key']}: {was}{op['value']}")
             elif op["op"] == "replace":
                 lines.append(f"- `{rel}`: replaced with the mod's own file")
     lines += ["", "## Install (Windows)", "",

@@ -33,6 +33,12 @@ header keys do not break older readers of this format.
   | [hooklift]
   | price = 1.0
   end
+  node side_conveyor rotation = [x, y, z, w] was [x, y, z, w]
+                                          (.mesh files only: a part's rest pose;
+                                           'rotation' is a quaternion, 'position'
+                                           [x, y, z] in metres, both relative to
+                                           the parent part; 'was' is optional. The
+                                           sibling .coarse is re-stamped to match)
   replace textures/foo.png                (whole file from <name>-files/<path>
                                            beside the patch; for a mod's own
                                            assets, never the game's)
@@ -40,15 +46,17 @@ header keys do not break older readers of this format.
 Tables: [name] is the line '[name]' at column 0; [] is the file's top level
 (before the first table); [[name]] (key = value) is the array-table block of
 that name containing the line 'key = value'. A table runs to the next line
-starting with '['. 'set' replaces the line 'key = ...' in the table, or adds
+starting with '['. 'set' replaces the line 'key = ...' in the table (all its
+lines, when the shipped value is an array over several lines), or adds
 it after the table's last non-blank line; a missing [name] table is added at
 the end of the file.
 """
-import re, sys
+import math, re, struct, sys
 
 HEADER = re.compile(r"^\[\[?[^\[\]\s]+\]\]?\s*(#.*)?$")
 TABLE_SPEC = re.compile(r"^(\[\[[^\]]+\]\]|\[[^\]]*\])\s*(?:\(([^)]*)\))?\s*")
 KEYLINE = re.compile(r"^(\s*)([A-Za-z0-9_\-]+)\s*=\s*(.*?)\s*$")
+NODE_SPEC = re.compile(r"^(\S+)\s+(rotation|position)\s*=\s*(\[[^\]]*\])(?:\s+was\s+(\[[^\]]*\]))?$")
 
 
 class PatchError(Exception):
@@ -112,6 +120,12 @@ def parse(text):
                 raise PatchError("append without 'end'")
             i += 1
             files[cur].append({"op": "append", "lines": body})
+        elif word == "node":
+            m = NODE_SPEC.match(rest.strip())
+            if not m or not cur.endswith(".mesh"):
+                raise PatchError(f"line {i}: bad node edit '{line}'")
+            files[cur].append({"op": "node", "node": m.group(1), "key": m.group(2),
+                               "value": m.group(3), "expect": m.group(4)})
         elif word == "replace":
             files[cur].append({"op": "replace"})
         else:
@@ -142,6 +156,75 @@ def find_block(lines, table, where):
     return None
 
 
+def value_end(lines, start, end):
+    """Index of the last line of the value starting on line `start` (arrays may span lines)."""
+    depth = 0
+    for n in range(start, end):
+        depth += sum(lines[n].count(c) for c in "[{") - sum(lines[n].count(c) for c in "]}")
+        if depth <= 0:
+            return n
+    return None
+
+
+def squash(value):
+    """A value without whitespace or trailing commas, to compare one- and multi-line arrays."""
+    return re.sub(r",(?=[\]}])", "", re.sub(r"\s+", "", value))
+
+
+def floats(text, count):
+    try:
+        out = [float(x) for x in text.strip()[1:-1].split(",")]
+    except ValueError:
+        out = []
+    if len(out) != count or not all(math.isfinite(x) for x in out):
+        raise PatchError(f"expected {count} numbers in '{text}'")
+    return out
+
+
+def apply_mesh_ops(data, ops, warn=print):
+    """Apply 'node' ops to a packed mesh (header 24 bytes, then 64 per part: name 32,
+    parent i32, position 3 f32, rotation 4 f32)."""
+    out = bytearray(data)
+    if len(out) < 24 or out[:4] != b"DIGM" or struct.unpack_from("<I", out, 4)[0] != 2:
+        raise PatchError("not a version 2 mesh")
+    count = struct.unpack_from("<I", out, 8)[0]
+    if 24 + 64 * count > len(out):
+        raise PatchError("the mesh is cut short")
+    at = {bytes(out[o:o + 32]).split(b"\0")[0].decode("latin1"): o
+          for o in range(24, 24 + 64 * count, 64)}
+    for op in ops:
+        if op["op"] != "node":
+            raise PatchError(f"'{op['op']}' does not apply to a mesh")
+        if op["node"] not in at:
+            raise PatchError(f"the mesh has no part {op['node']}")
+        n, off = (4, 48) if op["key"] == "rotation" else (3, 36)
+        off += at[op["node"]]
+        new = floats(op["value"], n)
+        if op.get("expect"):
+            old, want = struct.unpack_from(f"<{n}f", out, off), floats(op["expect"], n)
+            same = lambda b: all(abs(x - y) < 1e-4 for x, y in zip(old, b))
+            if not same(want) and not same(new):
+                warn(f"  note: {op['node']} {op['key']} is now {[round(x, 5) for x in old]} in the game "
+                     f"(mod expected {op['expect']}); setting it to {op['value']} anyway")
+        struct.pack_into(f"<{n}f", out, off, *new)
+    return bytes(out)
+
+
+def fnv1a64(data):
+    h = 0xcbf29ce484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
+    return h
+
+
+def restamp_coarse(coarse, old_mesh, new_mesh):
+    """The .coarse made for old_mesh, stamped for new_mesh; None if it was not made for it.
+    Right only because node edits leave vertices and triangles alone."""
+    if coarse[:4] != b"DIGC" or struct.unpack_from("<Q", coarse, 8)[0] != fnv1a64(old_mesh):
+        return None
+    return coarse[:8] + struct.pack("<Q", fnv1a64(new_mesh)) + coarse[16:]
+
+
 def apply_ops(text, ops, warn=print):
     """Apply one file's ops to its text; returns the new text."""
     lines = text.split("\n")
@@ -154,6 +237,8 @@ def apply_ops(text, ops, warn=print):
             continue
         if op["op"] == "replace":
             raise PatchError("replace is handled by the caller")
+        if op["op"] == "node":
+            raise PatchError("node edits only apply to .mesh files")
         blk = find_block(lines, op["table"], op["where"])
         newline = f'{op["key"]} = {op["value"]}'
         if blk is None:
@@ -173,13 +258,14 @@ def apply_ops(text, ops, warn=print):
             lines.insert(last, newline)
             continue
         m = KEYLINE.match(lines[hit])
-        old = m.group(3)
-        if old.count("[") != old.count("]") or old.count("{") != old.count("}"):
-            raise PatchError(f"{op['key']} in {op['table']} has a multi-line value; cannot set")
-        if op.get("expect") is not None and old != op["expect"] and old != op["value"]:
+        last = value_end(lines, hit, e)
+        if last is None:
+            raise PatchError(f"{op['key']} in {op['table']} has a value that never closes; cannot set")
+        old = " ".join([m.group(3)] + [l.strip() for l in lines[hit + 1:last + 1]])
+        if op.get("expect") is not None and squash(old) not in (squash(op["expect"]), squash(op["value"])):
             warn(f"  note: {op['table']} {op['key']} is now {old} in the game (mod expected "
                  f"{op['expect']}); setting it to {op['value']} anyway")
-        lines[hit] = m.group(1) + newline
+        lines[hit:last + 1] = [m.group(1) + newline]
     return "\n".join(lines) + ("\n" if trailing else "")
 
 
@@ -264,6 +350,9 @@ def write(meta, files):
                 out.append("append")
                 out += [f"| {l}" if l else "|" for l in op["lines"]]
                 out.append("end")
+            elif op["op"] == "node":
+                was = f" was {op['expect']}" if op.get("expect") else ""
+                out.append(f"node {op['node']} {op['key']} = {op['value']}{was}")
             elif op["op"] == "replace":
                 out.append(f"replace {path}")
     return "\n".join(out) + "\n"
@@ -275,7 +364,17 @@ if __name__ == "__main__":
     patch, base, out = sys.argv[1:4]
     meta, files = parse(open(patch, encoding="utf-8").read())
     for path, ops in files.items():
-        text = open(os.path.join(base, path), encoding="utf-8").read()
         dst = os.path.join(out, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if path.endswith(".mesh"):
+            old = open(os.path.join(base, path), "rb").read()
+            new = apply_mesh_ops(old, ops)
+            open(dst, "wb").write(new)
+            far = path[:-5] + ".coarse"
+            if os.path.exists(os.path.join(base, far)):
+                stamped = restamp_coarse(open(os.path.join(base, far), "rb").read(), old, new)
+                if stamped:
+                    open(os.path.join(out, far), "wb").write(stamped)
+            continue
+        text = open(os.path.join(base, path), encoding="utf-8").read()
         open(dst, "w", encoding="utf-8", newline="").write(apply_ops(text, ops))
     print(f"applied {meta['name']}: {len(files)} file(s)")

@@ -210,6 +210,7 @@ namespace DirtTownModInstaller
         static readonly Regex Header = new Regex(@"^\[\[?[^\[\]\s]+\]\]?\s*(#.*)?$");
         static readonly Regex TableSpec = new Regex(@"^(\[\[[^\]]+\]\]|\[[^\]]*\])\s*(?:\(([^)]*)\))?\s*");
         static readonly Regex KeyLine = new Regex(@"^(\s*)([A-Za-z0-9_\-]+)\s*=\s*(.*?)\s*$");
+        static readonly Regex NodeSpec = new Regex(@"^(\S+)\s+(rotation|position)\s*=\s*(\[[^\]]*\])(?:\s+was\s+(\[[^\]]*\]))?$");
         static readonly Regex MetaLine = new Regex(@"^[a-z][a-z_]*:");
 
         static string Norm(string kv)
@@ -277,6 +278,13 @@ namespace DirtTownModInstaller
                     if (i >= lines.Length) throw new Fail($"{p.Name}: append without 'end'");
                     cur.Add(new Op { Kind = "append", Lines = body });
                 }
+                else if (word == "node")
+                {
+                    var m = NodeSpec.Match(rest.Trim());
+                    if (!m.Success || !curFile.EndsWith(".mesh")) throw new Fail($"{p.Name}: line {i + 1}: bad node edit");
+                    cur.Add(new Op { Kind = "node", Table = m.Groups[1].Value, Key = m.Groups[2].Value, Value = m.Groups[3].Value,
+                                     Expect = m.Groups[4].Success ? m.Groups[4].Value : null });
+                }
                 else if (word == "replace") cur.Add(new Op { Kind = "replace" });
                 else throw new Fail($"{p.Name}: line {i + 1}: unknown instruction '{word}'");
             }
@@ -312,6 +320,7 @@ namespace DirtTownModInstaller
             foreach (var op in ops)
             {
                 if (op.Kind == "append") { lines.AddRange(op.Lines); continue; }
+                if (op.Kind == "node") throw new Fail("node edits only apply to .mesh files");
                 var blk = FindBlock(lines, op.Table, op.Where);
                 string newline = $"{op.Key} = {op.Value}";
                 if (blk == null)
@@ -334,14 +343,93 @@ namespace DirtTownModInstaller
                     continue;
                 }
                 var km = KeyLine.Match(lines[hit]);
-                string old = km.Groups[3].Value;
-                if (old.Count(c => c == '[') != old.Count(c => c == ']') || old.Count(c => c == '{') != old.Count(c => c == '}'))
-                    throw new Fail($"{op.Key} in {op.Table} has a multi-line value; cannot set it");
-                if (op.Expect != null && old != op.Expect && old != op.Value)
+                int end = ValueEnd(lines, hit, e);
+                if (end < 0) throw new Fail($"{op.Key} in {op.Table} has a value that never closes; cannot set it");
+                string old = string.Join(" ", new[] { km.Groups[3].Value }.Concat(lines.Skip(hit + 1).Take(end - hit).Select(l => l.Trim())));
+                if (op.Expect != null && Squash(old) != Squash(op.Expect) && Squash(old) != Squash(op.Value))
                     warn($"  note: {op.Table} {op.Key} is now {old} in the game (the mod expected {op.Expect}); setting it to {op.Value} anyway");
-                lines[hit] = km.Groups[1].Value + newline;
+                lines.RemoveRange(hit, end - hit + 1);
+                lines.Insert(hit, km.Groups[1].Value + newline);
             }
             return string.Join("\n", lines) + (trailing ? "\n" : "");
+        }
+
+        /// Last line of the value starting on line `start` (arrays may span lines), or -1.
+        static int ValueEnd(List<string> lines, int start, int end)
+        {
+            int depth = 0;
+            for (int n = start; n < end; n++)
+            {
+                depth += lines[n].Count(c => c == '[' || c == '{') - lines[n].Count(c => c == ']' || c == '}');
+                if (depth <= 0) return n;
+            }
+            return -1;
+        }
+
+        static string Squash(string v) => Regex.Replace(Regex.Replace(v, @"\s+", ""), @",(?=[\]}])", "");
+
+        // ----- meshes: header 24 bytes, then 64 per part (name 32, parent i32, position 3 f32, rotation 4 f32)
+
+        static float[] Floats(string text, int count)
+        {
+            var parts = text.Trim().Trim('[', ']').Split(',');
+            var v = new float[count];
+            if (parts.Length != count) throw new Fail($"expected {count} numbers in '{text}'");
+            for (int i = 0; i < count; i++)
+                if (!double.TryParse(parts[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d)
+                    || double.IsNaN(d) || double.IsInfinity(d)) throw new Fail($"expected {count} numbers in '{text}'");
+                else v[i] = (float)d;
+            return v;
+        }
+
+        public static byte[] ApplyMesh(byte[] data, List<Op> ops, Action<string> warn)
+        {
+            var o = (byte[])data.Clone();
+            if (o.Length < 24 || Encoding.ASCII.GetString(o, 0, 4) != "DIGM" || BitConverter.ToUInt32(o, 4) != 2) throw new Fail("not a version 2 mesh");
+            long count = BitConverter.ToUInt32(o, 8);
+            if (24 + 64 * count > o.Length) throw new Fail("the mesh is cut short");
+            var at = new Dictionary<string, int>();
+            for (int i = 0; i < count; i++)
+            {
+                int s = 24 + 64 * i, len = 0;
+                while (len < 32 && o[s + len] != 0) len++;
+                at[Encoding.ASCII.GetString(o, s, len)] = s;
+            }
+            foreach (var op in ops)
+            {
+                if (op.Kind != "node") throw new Fail($"'{op.Kind}' does not apply to a mesh");
+                if (!at.TryGetValue(op.Table, out int off)) throw new Fail($"the mesh has no part {op.Table}");
+                int n = op.Key == "rotation" ? 4 : 3;
+                off += op.Key == "rotation" ? 48 : 36;
+                var want = Floats(op.Value, n);
+                if (op.Expect != null)
+                {
+                    var exp = Floats(op.Expect, n);
+                    var old = Enumerable.Range(0, n).Select(i => BitConverter.ToSingle(o, off + 4 * i)).ToArray();
+                    bool Same(float[] b) => old.Zip(b, (x, y) => Math.Abs(x - y) < 1e-4).All(x => x);
+                    if (!Same(exp) && !Same(want))
+                        warn($"  note: {op.Table} {op.Key} has changed in the game (the mod expected {op.Expect}); setting it to {op.Value} anyway");
+                }
+                for (int i = 0; i < n; i++) BitConverter.GetBytes(want[i]).CopyTo(o, off + 4 * i);
+            }
+            return o;
+        }
+
+        static ulong Fnv1a64(byte[] data)
+        {
+            ulong h = 0xcbf29ce484222325;
+            unchecked { foreach (var b in data) h = (h ^ b) * 0x100000001b3; }
+            return h;
+        }
+
+        /// The .coarse made for oldMesh, stamped for newMesh; null if it was not made for it.
+        /// Right only because node edits leave vertices and triangles alone.
+        public static byte[] RestampCoarse(byte[] coarse, byte[] oldMesh, byte[] newMesh)
+        {
+            if (coarse.Length < 16 || Encoding.ASCII.GetString(coarse, 0, 4) != "DIGC" || BitConverter.ToUInt64(coarse, 8) != Fnv1a64(oldMesh)) return null;
+            var o = (byte[])coarse.Clone();
+            BitConverter.GetBytes(Fnv1a64(newMesh)).CopyTo(o, 8);
+            return o;
         }
     }
 
@@ -766,6 +854,15 @@ namespace DirtTownModInstaller
                         }
                         byte[] current = changed.TryGetValue(file, out var c) ? c :
                             byName.TryGetValue(file, out var e) ? Pack.Content(src, e) : throw new Fail($"{p.Name}: the game has no file {file}");
+                        if (file.EndsWith(".mesh"))
+                        {
+                            changed[file] = Patch.ApplyMesh(current, ops, Console.WriteLine);
+                            string far = file.Substring(0, file.Length - 5) + ".coarse";
+                            byte[] oldFar = changed.TryGetValue(far, out var cf) ? cf : byName.TryGetValue(far, out var ef) ? Pack.Content(src, ef) : null;
+                            var stamped = oldFar == null ? null : Patch.RestampCoarse(oldFar, current, changed[file]);
+                            if (stamped != null) changed[far] = stamped;
+                            continue;
+                        }
                         var text = new UTF8Encoding(false).GetString(current);
                         changed[file] = new UTF8Encoding(false).GetBytes(Patch.Apply(text, ops, Console.WriteLine));
                     }
@@ -804,6 +901,8 @@ namespace DirtTownModInstaller
                 case "set":
                     return $"{file} {o.Table}{(o.Where != null ? $" ({o.Where})" : "")} {o.Key}: " +
                            (o.Expect != null ? $"{o.Expect} -> " : "") + o.Value;
+                case "node":
+                    return $"{file} part {o.Table} {o.Key}: " + (o.Expect != null ? $"{o.Expect} -> " : "") + o.Value;
                 case "append":
                     var tables = o.Lines.Select(l => l.Trim()).Where(l => l.StartsWith("[")).ToList();
                     return $"{file}: adds " + (tables.Count > 0 ? string.Join(", ", tables) : $"{o.Lines.Count} line(s)");

@@ -7,6 +7,7 @@ feature: Soil packs four times as fast, so quick compactor passes pack much hard
 feature: Wheeled crusher gives five times as much crushed material, crushes twice as fast and draws material in twice as fast
 feature: Track feeder drives twice as fast and feeds 3.5 times as much (560 L/s), with faster, wider belts so the material keeps moving
 feature: Screener takes in twice as much (240 L/s) and passes it through sooner, on belts that carry twice as much
+feature: Screener's folding side belt stops higher when it swings down (0.9 m more room under the tip), so it fits over the track feeder's hopper
 change: Updated for Dirt Town build 27489676 (Steam beta branch staging3); the mod's settings are unchanged
 
 file machines/wheeled_crusher.toml
@@ -32,6 +33,42 @@ expect [screen] mix_s = 10
 set [screen] mix_s = 60
 expect [screen] main_area_m2 = 0.08
 set [screen] main_area_m2 = 0.16
+expect [screen] fold_deg = 56
+set [screen] fold_deg = 41
+expect [screen] fold_boxes = [{ center = [0.0, 1.0, 2.495], half = [0.47, 0.22, 0.225], rot = [0.0, 0.0, 0.0, 1.0] }, { center = [0.0, 1.5619, 4.2374], half = [0.47, 0.31, 1.5497], rot = [-0.20791, 0.0, 0.0, 0.97815] }]
+set [screen] fold_boxes = [{ center = [0.00000, 1.01873, 2.48727], half = [0.47, 0.22, 0.225], rot = [-0.13053, 0.00000, 0.00000, 0.99144] }, { center = [0.00000, 2.01245, 4.02487], half = [0.47, 0.31, 1.5497], rot = [-0.33380, 0.00000, 0.00000, 0.94264] }]
+
+file machines/screener.mesh
+node side_conveyor rotation = [-0.130526, 0.000000, 0.000000, 0.991445] was [0.000000, 0.000000, 0.000000, 1.000000]
+node side_ram rotation = [-0.259884, 0.000000, 0.000000, 0.965640] was [-0.141155, 0.000000, 0.000000, 0.989988]
+node side_ram_rod rotation = [0.000000, 0.991300, -0.131620, 0.000000] was [0.000000, 0.989987, -0.141155, 0.000000]
+
+file machines/screener_rig.toml
+set [loop.side] points = [[2.37600, 1.14421, 0], [2.66784, 1.22240, 0], [5.00038, 3.11126, 0], [5.03822, 3.13446, 0], [5.08077, 3.14706, 0], [5.12514, 3.14822, 0], [5.16829, 3.13786, 0], [5.20729, 3.11668, 0], [5.23948, 3.08613, 0], [5.26267, 3.04829, 0], [5.27527, 3.00574, 0], [5.27643, 2.96138, 0], [5.26608, 2.91822, 0], [5.24490, 2.87922, 0], [5.21435, 2.84704, 0], [2.82563, 0.91269, 0], [2.46400, 0.81579, 0], [2.42000, 0.81000, 0], [2.37600, 0.81580, 0], [2.33500, 0.83277, 0], [2.29980, 0.85979, 0], [2.27277, 0.89500, 0], [2.25579, 0.93600, 0], [2.25000, 0.98000, 0], [2.25580, 1.02400, 0], [2.27277, 1.06500, 0], [2.29979, 1.10020, 0], [2.33500, 1.12723, 0]]
+expect [[side_support]] (z = 2.57000) y = 1.08300
+set [[side_support]] (z = 2.57000) y = 1.11831
+set [[side_support]] (z = 2.57000) z = 2.53823
+expect [[side_support]] (z = 3.16241) y = 1.27269
+set [[side_support]] (z = 3.16241) y = 1.45487
+set [[side_support]] (z = 3.16241) z = 3.06136
+expect [[side_support]] (z = 4.07596) y = 1.67943
+set [[side_support]] (z = 4.07596) y = 2.08419
+set [[side_support]] (z = 4.07596) z = 3.83851
+expect [[side_support]] (z = 4.98951) y = 2.08616
+set [[side_support]] (z = 4.98951) y = 2.71351
+set [[side_support]] (z = 4.98951) z = 4.61566
+expect [[side_support]] (z = 3.70977) y = 1.14968
+set [[side_support]] (z = 3.70977) y = 1.47772
+set [[side_support]] (z = 3.70977) z = 3.62191
+expect [[side_support]] (z = 2.70716) y = 1.22043
+set [[side_support]] (z = 2.70716) y = 1.28656
+set [[side_support]] (z = 2.70716) z = 2.63515
+expect [[side_support]] (z = 2.77943) y = 0.88043
+set [[side_support]] (z = 2.77943) y = 0.97685
+set [[side_support]] (z = 2.77943) z = 2.79295
+expect [[side_support]] (z = 5.53321) y = 2.21549
+set [[side_support]] (z = 5.53321) y = 2.97915
+set [[side_support]] (z = 5.53321) z = 5.10736
 
 file machines/feeder.toml
 expect [drive] top_speed = 0.92
